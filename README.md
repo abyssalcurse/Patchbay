@@ -5,7 +5,13 @@
 Point your phone at a car, a passer-by, a camera, an alarm panel, a safe or a cash machine, and take it over. Everything works on the keyboard and on a
 controller, Xbox and PlayStation.
 
-![The five minigames](images/minigames.png)
+![Siphoning somebody's bank account on the street](images/game_people.jpg)
+
+<table>
+<tr><td width="50%"><img src="images/game_car.jpg" alt="Taking over a car"></td><td width="50%"><img src="images/game_camera.jpg" alt="Looking through the security camera of a bank"></td></tr>
+<tr><td width="50%"><img src="images/game_kite.jpg" alt="Flying the Kite over a street"></td><td width="50%"><img src="images/game_atm.jpg" alt="Emptying a cash machine"></td></tr>
+<tr><td width="50%"><img src="images/game_alarm.jpg" alt="Switching off the alarm of a pawn shop"></td><td width="50%"><img src="images/game_phone.jpg" alt="The app on the in-game phone"></td></tr>
+</table>
 
 ## What you can hack
 
@@ -21,6 +27,8 @@ controller, Xbox and PlayStation.
 
 Big hacks have a lock in front of them: five minigames, from turning wires to listening for the right digit of a safe. Beat the mark on the clock and the hack
 is free. Hacking costs power, which comes back by itself, and leaves a trace: let it fill up and the police know where you are. You can switch that off.
+
+![The five minigames](images/minigames.png)
 
 ## What you need
 

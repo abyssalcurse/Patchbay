@@ -1,4 +1,4 @@
--- PATCHBAY 0.65.2 - a city-hacking mod for VISE Luau (single-player only).
+-- PATCHBAY 0.65.3 - a city-hacking mod for VISE Luau (single-player only).
 -- By @abyssalcurse, MIT license. Original code, names and interface. Contains no game files.
 --
 -- Phone       open the Patchbay app: arrows or d-pad to move, Enter or A to run, Backspace or B to close
@@ -3268,55 +3268,92 @@ wheel.finish = function(veh, job)
 	end
 end
 
--- Brings a car to a stop that has no driver of its own. Until 0.65.1 the unseen driver braked for 4 s and was gone then, and a car that was still fast
--- rolled on for ever. Now they brake until it stands. If the brakes do not bite, or nobody is in it, it is slowed down by hand, as hard as
--- one would brake in the city. ghost: the unseen driver, or nil.
+-- Brings a car to a stop that has no driver of its own, and sees to it that it stays there. ghost: the unseen driver, or nil.
+-- A car whose driver was taken away has no brake on at all. Until 0.65.1 it rolled on for ever, and with 0.65.2, which let go as soon as it stood for a moment,
+-- it swung back and forth in a dip of the road, as it stands for a moment each time it turns. So now:
+--   slow   the unseen driver brakes; if that does not bite, or nobody is in it, it is slowed down by hand, as hard as one would brake in the city;
+--   out    once it has stood still for a while they get out, rather than vanish from the wheel, so that the game can leave it parked;
+--   hold   it is kept from rolling, until it stays where it is with nobody touching it for two seconds. If it does not, on a slope, it is held for ten more,
+--          and so on for as long as you are around.
 wheel.settling = {}
 wheel.settle = function(veh, ghost)
-	local mine, t, again, slow, lx, ly = {}, 0, 0, nil, nil, nil
-	local from = exists(veh) and speed_of(veh) or 0
+	local mine = { stage = "slow", t = 0, still = 0, again = 0, held = 0, since = 0, tight = 0 }
+	local from, lx, ly, slow = exists(veh) and speed_of(veh) or 0, nil, nil, nil
 	wheel.settling[veh] = mine
-	local function over(how)
-		if wheel.settling[veh] == mine then wheel.settling[veh] = nil end
-		mine.done = true
+	local function free()
 		if ghost ~= nil and wheel.ghosts[ghost] and (wheel.jobs[veh] == nil or not exists(veh)) then
 			wheel.ghosts[ghost] = nil
 			remove_later(ghost)
 		end
+	end
+	local function over(how)
+		if wheel.settling[veh] == mine then wheel.settling[veh] = nil end
+		mine.stage = "over"
+		free()
 		if how == nil or wheel.told >= 6 then return end
 		wheel.told = wheel.told + 1
-		log("the car " .. how .. " " .. math.floor(t * 10) / 10 .. " s after the hack, which left it at " .. math.floor(from * 3.6) .. " km/h")
+		log("the car " .. how .. ", " .. math.floor(mine.t) .. " s after the hack, which left it at " .. math.floor(from * 3.6) .. " km/h; held " .. mine.held .. " times")
 	end
-	effect(25, function(dt)
-		if mine.done then return end
-		t, again = t + dt, again - dt
+	effect(3600, function(dt)
+		if mine.stage == "over" then return end
+		mine.t, mine.since, mine.again, mine.tight = mine.t + dt, mine.since + dt, mine.again - dt, mine.tight - dt
 		-- The next hack has it now, or you do.
 		if wheel.settling[veh] ~= mine or wheel.jobs[veh] ~= nil or not exists(veh) or veh == my_car() then return over(nil) end
 		local x, y = coords(veh)
-		local speed, taken = speed_of(veh), ghost == nil and wheel.taken(veh, true)
-		if speed < 0.5 then
-			if not taken then engine(veh, false) end
-			return over("stands")
-		end
-		if taken and speed < 14 then return over(nil) end -- somebody the mod does not touch: the rest is theirs
-		if ghost ~= nil and exists(ghost) and again <= 0 then
-			again = 1
-			brake(ghost, veh, 1500)
-		end
-		-- By hand only while it goes the way it points, and only if it does not slow down by itself.
+		local px, py = coords(player())
+		if mine.stage == "hold" and px ~= nil and (x - px) * (x - px) + (y - py) * (y - py) > 200 * 200 then return over(nil) end
+		local speed, taken = speed_of(veh), wheel.taken(veh, true) -- by anybody but the unseen one
+		if taken and speed < 14 then return over(nil) end -- the rest is theirs
+		-- Which way it rolls: 1 ahead, -1 back, 0 sideways or not at all.
 		local dx, dy = direction(0, heading_of(veh))
-		local ahead = lx ~= nil and ((x - lx) * dx + (y - ly) * dy) > 0.7 * speed * dt
-		local ok, grounded = call("VEHICLE::IS_VEHICLE_ON_ALL_WHEELS", "h->b", veh)
+		local along = lx ~= nil and ((x - lx) * dx + (y - ly) * dy) or 0
+		local way = math.abs(along) > 0.6 * speed * dt and (along > 0 and 1 or -1) or 0
 		lx, ly = x, y
-		local want = math.max(0, (slow or speed) - 6 * dt)
-		if t < (ghost ~= nil and 1 or 0.3) or not ahead or (ok and grounded == false) or speed <= want then
-			slow = speed
-		else
-			slow = want
-			roll(veh, slow)
+		mine.still = speed < 0.3 and mine.still + dt or 0
+		local ok, grounded = call("VEHICLE::IS_VEHICLE_ON_ALL_WHEELS", "h->b", veh)
+		if ok and grounded == false then
+			slow = nil
+			return
 		end
+		if mine.stage == "slow" then
+			if ghost ~= nil and exists(ghost) and mine.again <= 0 then
+				mine.again = 1
+				brake(ghost, veh, 1500)
+			end
+			if mine.still > 0.8 then
+				mine.stage, mine.since = ghost ~= nil and exists(ghost) and "out" or "hold", 0
+				engine(veh, false)
+				if mine.stage == "out" then call("TASK::CLEAR_PED_TASKS_IMMEDIATELY", "h,b,b->", ghost, false, false) end
+				return
+			end
+		elseif mine.stage == "out" and mine.since > 0.6 then
+			free()
+			ghost, mine.stage, mine.since = nil, "hold", 0
+		elseif mine.stage == "hold" and mine.tight > 0 and speed < 1.5 then
+			-- Kept on its spot, not only stopped: between two ticks a slope would move it a little each time.
+			if mine.x == nil or (x - mine.x) * (x - mine.x) + (y - mine.y) * (y - mine.y) > 1 then mine.x, mine.y = x, y end
+			local off = (x - mine.x) * dx + (y - mine.y) * dy
+			mine.since = 0
+			if speed > 0.02 or math.abs(off) > 0.02 then roll(veh, clamp(-3 * off, -0.4, 0.4)) end
+			return
+		elseif mine.stage == "hold" and mine.since > 2 and speed < 0.15 then
+			return over("stays where it is")
+		end
+		if speed < 0.02 or way == 0 then
+			slow = speed
+			return
+		end
+		local want = math.max(0, (slow or speed) - 6 * dt)
+		-- While it still slows down by itself, brakes or the road do it. While it is held, two seconds are only looked at.
+		if speed <= want or (mine.stage == "slow" and mine.t < (ghost ~= nil and 1 or 0.3)) or (mine.stage == "hold" and speed < 0.15) then
+			slow = speed
+			return
+		end
+		if mine.stage == "hold" then mine.held, mine.since, mine.tight = mine.held + 1, 0, 10 end
+		slow = want < 0.3 and 0 or want
+		roll(veh, way * slow)
 	end, function()
-		if not mine.done then over("still does " .. math.floor(speed_of(veh) * 3.6) .. " km/h") end
+		if mine.stage ~= "over" then over("still does " .. math.floor(speed_of(veh) * 3.6) .. " km/h") end
 	end, true)
 end
 
@@ -3456,11 +3493,17 @@ wheel.crashed = function(job, dt, speed)
 	return speed < job.top - 4
 end
 
+-- Whether it cannot get going: not faster than walking pace six seconds after somebody sat at the wheel. Something is in front of it.
+wheel.stuck = function(job, dt, speed)
+	job.age, job.best = (job.age or 0) + dt, math.max(job.best or 0, speed)
+	return job.age > 6 and job.best < 3
+end
+
 -- Foot to the floor, straight on.
 wheel.surge = function(veh)
 	return wheel.start(veh, 12, function(job, dt, speed)
 		if speed > 1.5 then job.t = job.t + dt end
-		if job.t > 3.5 or wheel.crashed(job, dt, speed) then return wheel.finish(veh, job) end
+		if job.t > 3.5 or wheel.crashed(job, dt, speed) or wheel.stuck(job, dt, speed) then return wheel.finish(veh, job) end
 		power(veh, 2.2)
 		wheel.ease_off(veh, job, dt, speed)
 		wheel.order(veh, job, speed, 0, math.max(30, speed * 2.5), 42)
@@ -3471,7 +3514,7 @@ end
 wheel.swerve = function(veh, side)
 	return wheel.start(veh, 12, function(job, dt, speed)
 		if speed > 1.5 then job.t = job.t + dt end
-		if job.t > 4.5 or wheel.crashed(job, dt, speed) then return wheel.finish(veh, job) end
+		if job.t > 4.5 or wheel.crashed(job, dt, speed) or wheel.stuck(job, dt, speed) then return wheel.finish(veh, job) end
 		wheel.ease_off(veh, job, dt, speed)
 		if job.t < 0.9 or speed < 4 then
 			power(veh, 1.6)
@@ -4406,7 +4449,7 @@ local function find_targets()
 		seen[ent] = true
 		local ex, ey, ez = coords(ent)
 		if ex == nil then return end
-		if cam ~= nil then ez = cam.z end -- at the top of its pole
+		if cam ~= nil then ez = cam.mid or cam.z end -- at the top of its pole, or in its middle
 		local ox, oy, oz = ex - x, ey - y, ez - z
 		local dist = math.sqrt(ox * ox + oy * oy + oz * oz)
 		if dist < 0.5 or dist > range + 8 then return end
@@ -5056,17 +5099,26 @@ kite.run = function(dt)
 	end
 end
 
--- Width, length and height of a model in metres. car_size takes anything this flat for a misreading.
-ctl.measure = function(model)
+-- How far a model reaches from its origin, in metres: across, ahead and up, the least and the most. car_size takes anything flat for a misreading.
+ctl.extent = function(model)
 	local lo, hi = buffer.create(32), buffer.create(32)
 	if not call("MISC::GET_MODEL_DIMENSIONS", "u64,buf,buf->", model, lo, hi) then return nil end
 	for _, step in ipairs({ 8, 4 }) do
-		local w = buffer.readf32(hi, 0) - buffer.readf32(lo, 0)
-		local l = buffer.readf32(hi, step) - buffer.readf32(lo, step)
-		local h = buffer.readf32(hi, step * 2) - buffer.readf32(lo, step * 2)
-		if w > 0.03 and l > 0.03 and h > 0.01 and w < 60 and l < 60 and h < 60 then return w, l, h end
+		local least, most, fine = {}, {}, true
+		for i = 1, 3 do
+			least[i], most[i] = buffer.readf32(lo, (i - 1) * step), buffer.readf32(hi, (i - 1) * step)
+			fine = fine and most[i] - least[i] > (i == 3 and 0.01 or 0.03) and most[i] - least[i] < 60
+		end
+		if fine then return least, most end
 	end
 	return nil
+end
+
+-- Its width, length and height.
+ctl.measure = function(model)
+	local least, most = ctl.extent(model)
+	if least == nil then return nil end
+	return most[1] - least[1], most[2] - least[2], most[3] - least[3]
 end
 
 -- The target's outline on screen as left, top, right, bottom (0..1), or nil when it is out of view.
@@ -5081,29 +5133,37 @@ local function screen_box(t)
 		left, right = math.min(left, sx), math.max(right, sx)
 		top, bottom = math.min(top, sy), math.max(bottom, sy)
 	end
+	-- A thing whose size is known, or a car.
+	local least, most = nil, nil
 	if t.cam ~= nil then
+		least, most = t.cam.least, t.cam.most
+	elseif t.kind ~= "person" then
+		local size = car_size(t.ent)
+		least, most = { -size[1], -size[2], size[3] }, { size[1], size[2], size[4] }
+	end
+	if least ~= nil then
+		local h = heading_of(t.ent)
+		local c, s = math.cos(h), math.sin(h)
+		for _, w in ipairs({ least[1], most[1] }) do
+			for _, l in ipairs({ least[2], most[2] }) do
+				add(x + c * w - s * l, y + s * w + c * l, z + least[3])
+				add(x + c * w - s * l, y + s * w + c * l, z + most[3])
+			end
+		end
+	elseif t.cam ~= nil then
 		local _, _, _, _, yaw = eye()
 		local rx, ry = math.cos(yaw or 0) * 0.35, math.sin(yaw or 0) * 0.35
 		for _, dz in ipairs({ -0.35, 0.35 }) do
 			add(x - rx, y - ry, t.cam.z + dz)
 			add(x + rx, y + ry, t.cam.z + dz)
 		end
-	elseif t.kind == "person" then
+	else
 		-- A person's position is at the hips. Spread the box along the camera's sideways direction.
 		local _, _, _, _, yaw = eye()
 		local rx, ry = math.cos(yaw or 0) * 0.38, math.sin(yaw or 0) * 0.38
 		for _, dz in ipairs({ -1.0, 0.95 }) do
 			add(x - rx, y - ry, z + dz)
 			add(x + rx, y + ry, z + dz)
-		end
-	else
-		local size, h = car_size(t.ent), heading_of(t.ent)
-		local c, s = math.cos(h), math.sin(h)
-		for _, w in ipairs({ -size[1], size[1] }) do
-			for _, l in ipairs({ -size[2], size[2] }) do
-				add(x + c * w - s * l, y + s * w + c * l, z + size[3])
-				add(x + c * w - s * l, y + s * w + c * l, z + size[4])
-			end
 		end
 	end
 	if seen < 2 then return nil end
@@ -5133,7 +5193,7 @@ local function build_view()
 			if t ~= now and save.markers and i <= 12 then
 				local x, y, z = coords(t.ent)
 				if x ~= nil then
-					local sx, sy = project(x, y, t.cam ~= nil and t.cam.z or z + 0.6)
+					local sx, sy = project(x, y, t.cam ~= nil and (t.cam.mid or t.cam.z) or z + 0.6)
 					if sx ~= nil then
 						table.insert(v.marks, { x = sx, y = sy, person = t.kind == "person", cam = t.cam ~= nil })
 					end
@@ -5808,7 +5868,7 @@ end)
 ---------------------------------------------------------------- main loop
 
 if can_see then
-	Cams.start({ S = S, call = call, exists = exists, coords = coords, player = player, measure = ctl.measure, project = project,
+	Cams.start({ S = S, call = call, exists = exists, coords = coords, player = player, measure = ctl.measure, extent = ctl.extent, project = project,
 		direction = direction, heading = heading_of, blocked = blocked, probe = probe, open = open_cam, sound = lock.sound, log = log, toast = toast, TETHER = TETHER,
 		guard = wheel.guarded, save = save, write = write_save,
 		pay = pay, drop = kite.drop_part, crowd = function(thing, most) return wheel.crowd(thing, nil, most, 1.2, 2.0) end,
@@ -6038,4 +6098,4 @@ if save.screen_state == "?" then
 	write_save()
 end
 S.charge = CHARGE
-log("0.65.2 loaded; " .. (save.tap_scan and "tap" or "hold") .. " Z or press " .. ctl.scan_names() .. " to scan, open the app on the phone")
+log("0.65.3 loaded; " .. (save.tap_scan and "tap" or "hold") .. " Z or press " .. ctl.scan_names() .. " to scan, open the app on the phone")

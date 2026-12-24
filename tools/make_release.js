@@ -11,7 +11,7 @@ const NOT = [/\.(glb|gltf|obj|fbx|blend|kite\.png)$/i, /viewer\.html$/, /patchba
 const copy = (from, to, but = []) => { const s = fs.statSync(from); if ([...NOT, ...but].some(r => r.test(from))) return; if (s.isDirectory()) { for (const n of fs.readdirSync(from)) copy(path.join(from, n), path.join(to, n), but); return; } fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(from, to); };
 const fresh = dir => { fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true }); return (...p) => path.join(dir, ...p); };
 const files = dir => fs.readdirSync(dir, { withFileTypes: true }).filter(e => e.name !== '.git').flatMap(e => e.isDirectory() ? files(path.join(dir, e.name)) : [path.join(dir, e.name)]);
-const plain = md => fs.readFileSync(at('publish', md), 'utf8').replace(/^!\[.*\n\n?/gm, '').replace(/\r?\n/g, '\r\n');
+const plain = md => fs.readFileSync(at('publish', md), 'utf8').replace(/^<.*\n/gm, '').replace(/^portwatch-verify-.*\n/gm, '').replace(/^!\[.*\n\n?/gm, '').replace(/\n{3,}/g, '\n\n').replace(/\r?\n/g, '\r\n');
 
 // ---- the mod
 const mod = fresh(path.join(out, `Patchbay-${version}`));

@@ -33,6 +33,7 @@ Safes.note = function(ent, model, hx, hy, hz)
 		if seen <= 12 then kit.log("safe: seen " .. p.id .. ", " .. p.name) end
 	end
 	p.ent = ent -- the game may have made it anew
+	shop.frame(p, model.name, hz)
 end
 
 -- Something about as big as a safe that you aim at in a shop that has one, and that is none the mod knows: its number goes into the log, a few times.

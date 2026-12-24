@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.65.3
+- A car without a driver of its own no longer swings back and forth in a dip of the road after Accelerate, Swerve or Take the wheel. It comes to rest and stays there.
+- A car that cannot get going, because something is in front of it, is left alone after a few seconds.
+- The frame around a cash machine or a safe sits around it, not on the ground under it, and that is where you aim.
+- What is in plain sight goes before a car behind the wall, for cash machines and safes too.
+- A line that stuck out of its window is shorter.
+
 ## 0.65.2
 - Cars come to a stop after Accelerate, Swerve and Take the wheel. Before, one without a driver of its own could roll on for ever.
 - First public release.

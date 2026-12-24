@@ -18,10 +18,10 @@ local BUNDLES = { "prop_am_cs_cash_stack_01a", "prop_am_cs_cash_folded_01a", "pr
 local WALLET = 0x96F2DE61 -- from VISE's notes
 local REACH, REFILL, SHUT, LIES = 40, 600, 30, 90 -- metres; seconds until it is full again, until it can be tried again, and until a bundle is gone
 local PI = math.pi
-local kit, tag = nil, nil
+local kit, tag, frame = nil, nil, nil
 
 -- given: what lib/patchbay_cams.luau was given, with lock, drop (takes a thing out of the world), pay (into BuckMe) and crowd (people nearby go to something).
-Atms.start = function(given, tagger) kit, tag = given, tagger end
+Atms.start = function(given, tagger, framer) kit, tag, frame = given, tagger, framer end
 
 local seen = 0
 
@@ -37,6 +37,7 @@ Atms.note = function(ent, model, hz, dx, dy)
 		if seen <= 8 then kit.log("cash machine: seen " .. p.id .. ", " .. string.sub(model.name, 13)) end
 	end
 	p.ent, p.hz, p.dx, p.dy = ent, hz, dx, dy
+	frame(p, model.name, hz)
 end
 
 Atms.shown = function(out)
@@ -120,7 +121,7 @@ local function begin(p, me)
 	table.insert(Atms.jobs, job)
 end
 
-local JACKPOT = { id = "jackpot", name = "Jackpot", cost = 3, trace = 10, about = "It spits out its cash, and people come running", only = function(t) return t.cam.atm and not empty(t.cam) end }
+local JACKPOT = { id = "jackpot", name = "Jackpot", cost = 3, trace = 10, about = "It spits out cash, people come running", only = function(t) return t.cam.atm and not empty(t.cam) end }
 JACKPOT.run = function(t)
 	local p, me = t.cam, kit.player()
 	local x, y = kit.coords(me)

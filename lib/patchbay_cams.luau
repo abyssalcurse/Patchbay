@@ -57,8 +57,17 @@ end
 Cams.start = function(given)
 	kit = given
 	Cams.listen()
-	if atm_file then Atms.start(kit, Cams.tag) else kit.log("no cash machines: lib/patchbay_atms.luau is missing or another version") end
+	if atm_file then Atms.start(kit, Cams.tag, Cams.frame) else kit.log("no cash machines: lib/patchbay_atms.luau is missing or another version") end
 	if safe_file then Safes.start(kit, Cams.shops()) else kit.log("no safes: lib/patchbay_safes.luau is missing or another version") end
+end
+
+-- Where a safe or a cash machine begins and ends, for the frame around it, and its middle, which is what you aim at: they stand on their origin. And that it was
+-- just seen, as what is in plain sight goes before a car behind the wall.
+Cams.frame = function(p, name, hz)
+	p.seen = kit.S.clock
+	if p.mid ~= nil then return end
+	p.least, p.most = kit.extent(vise.mm3_64(name))
+	p.mid = p.least ~= nil and p.z + (p.least[3] + p.most[3]) / 2 or hz
 end
 
 -- The list of the scanner. trace: what a hack adds to the police trace.
@@ -330,7 +339,7 @@ end
 
 local job = nil -- while one is being switched off
 Cams.shops = function()
-	return { of = shop_of, count = count_of, announce = announce, send = send_events, ask = ask, devices = all_devices, marks = all_marks, tag = Cams.tag, helper = function() return helper end,
+	return { of = shop_of, count = count_of, announce = announce, send = send_events, ask = ask, devices = all_devices, marks = all_marks, tag = Cams.tag, frame = Cams.frame, helper = function() return helper end,
 		busy = function() return job ~= nil end }
 end
 
