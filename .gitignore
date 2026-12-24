@@ -1,0 +1,10 @@
+release/
+panel/build/
+drone/
+*.kite
+*.glb
+*.obj
+*.zdr
+*.ztyp
+*.dgtex
+node_modules/
