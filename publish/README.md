@@ -30,23 +30,80 @@ is free. Hacking costs power, which comes back by itself, and leaves a trace: le
 
 ![The five minigames](images/minigames.png)
 
-## What you need
-
-- GTA VI, story mode, game build **1.0.2.1**
-- [**VISE**](https://github.com/letilav0/VISE) **0.9.8** or later, the script loader
-
 **Single player only.** Do not take it online.
 
 ## Install
 
-1. Close the game.
-2. Unzip into the folder VISE is installed in, the one with `vise.log`. The `scripts` and `plugins` folders in the zip go onto the ones that are there. Nothing
-   of VISE is replaced: all files of this mod are named `patchbay`.
-3. Start the game. `vise.log` then has a line `patchbay: ... loaded`.
+### Before you start
 
-**Update** the same way. **Remove** it by deleting everything named `patchbay` in `scripts`, `scripts\lib` and `plugins`.
+- GTA VI, story mode, game build **1.0.2.1**
+- [**VISE**](https://github.com/letilav0/VISE) **0.9.8** or later, installed and working. Its page explains how. Start the game once with it: if there is a file `vise.log` in its
+  folder afterwards, it works.
 
-Without the plugin (`plugins\patchbay-panel.asi`) the rest still works, but shops' alarms cannot be switched off.
+### Step by step
+
+1. **Download** `Patchbay-VERSION.zip` from the [newest release](https://github.com/abyssalcurse/Patchbay/releases/latest). Not "Source code": that is for modders.
+2. **Close the game.**
+3. **Open your VISE folder.** It is the one with `vise.log`, `vise.ini` and `vise_core.dll` in it, and with the folders `plugins` and `scripts`.
+4. **Open the zip** with a double click. You see two folders, `plugins` and `scripts`, and a few text files.
+5. **Drag `plugins` and `scripts` into your VISE folder**, onto the ones that are there. Windows puts the files together. It does not delete anything, and nothing of VISE is replaced.
+
+   Do not use "Extract all" into a folder of its own: then everything sits one folder too deep, and nothing happens in the game.
+6. **Compare.** It should look like this:
+
+   ```
+   your VISE folder
+   |-- vise.log, vise.ini, vise_core.dll, ...     (were there before)
+   |-- plugins
+   |   `-- patchbay-panel.asi
+   `-- scripts
+       |-- patchbay.luau
+       |-- patchbay_sounds                        (a folder with sounds)
+       `-- lib
+           `-- patchbay_atms.luau, patchbay_cams.luau, ...   (10 files that begin with patchbay_)
+   ```
+7. **Start the game** and load your story.
+
+### Did it work?
+
+Hold `Z`, or press `LB` + d-pad left on a controller: a green panel with your power comes up on the left. Aim at a car or a person, and the list of hacks opens. On your in-game
+phone there is a new app, **Patchbay**.
+
+Nothing? Open `vise.log` with the editor and search for `patchbay`. These two lines have to be there:
+
+```
+patchbay-panel: ... ready
+patchbay: VERSION loaded; ...
+```
+
+### If something does not work
+
+| What you see | What to do |
+|---|---|
+| No line with `patchbay` in `vise.log` | The files are in the wrong place, mostly one folder too deep. Compare with the picture in step 6 |
+| `vise.log` is missing, or has an old date | VISE itself does not start. Have a look at its page first |
+| `no cameras`, `no safes`, `no cash machines`, or "No Kite: copy the whole lib folder" | Files are missing or old. Copy the whole `scripts` folder again |
+| "Needs the new patchbay-panel.asi" when you disarm an alarm | The plugin is missing or old. Some virus scanners take `.asi` files away: look into its quarantine, then copy `plugins` again |
+| `this is not the game build 1.0.2.1` | Your game is another version. All but shops' alarms may still work |
+| The scanner does not open | Put your phone away first. On a controller `LB` + d-pad left always works, whatever is set |
+| You have a lot of scripts, and Patchbay is not loaded | VISE runs only so many at once. In `vise.ini`, under `[luau]`, raise `max_scripts` |
+| The game went down | Copy `vise.log` somewhere **before** you start again, as it is written anew each time, and send it with your report. Patchbay leaves out what it was just trying, so the next start should be fine |
+
+Still stuck? [Open an issue](https://github.com/abyssalcurse/Patchbay/issues) and attach your `vise.log`. Look through it first: folder names in it can
+contain your Windows user name.
+
+### Update
+
+The same steps with the new zip. When Windows asks, choose **Replace the files in the destination**. Your settings stay.
+
+### Remove
+
+Close the game and delete these, and only these:
+
+- `plugins\patchbay-panel.asi`
+- `scripts\patchbay.luau` and the folder `scripts\patchbay_sounds`
+- in `scripts\lib`, the 10 files that begin with `patchbay_`. Leave the others: they belong to VISE and other mods
+- your settings, if you like: `scripts\.data\patchbay.json`
 
 ## Controls
 
@@ -73,7 +130,8 @@ opens, switch off the police trace, and more.
 - **The plugin** only changes the shop whose alarm you switch off, in memory, and puts itself in front of the game's function that raises an alarm. It checks the
   game build first and does nothing on another one. Some virus scanners do not like any `.asi` file; its source is in `panel/`, with the script that builds it.
 - **Other mods** that change shops' alarms, or use the same keys, can get in its way.
-- Not everything has been tried in every place yet. If something does not work, look at the lines with `patchbay` in `vise.log` and send them along.
+- Not everything has been tried in every place yet. If something does not work, see [If something does not work](#if-something-does-not-work).
+- Without the plugin (`plugins\patchbay-panel.asi`) the rest still works, but shops' alarms cannot be switched off.
 
 ## A better looking Kite
 

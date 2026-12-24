@@ -11,7 +11,8 @@ const NOT = [/\.(glb|gltf|obj|fbx|blend|kite\.png)$/i, /viewer\.html$/, /patchba
 const copy = (from, to, but = []) => { const s = fs.statSync(from); if ([...NOT, ...but].some(r => r.test(from))) return; if (s.isDirectory()) { for (const n of fs.readdirSync(from)) copy(path.join(from, n), path.join(to, n), but); return; } fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(from, to); };
 const fresh = dir => { fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true }); return (...p) => path.join(dir, ...p); };
 const files = dir => fs.readdirSync(dir, { withFileTypes: true }).filter(e => e.name !== '.git').flatMap(e => e.isDirectory() ? files(path.join(dir, e.name)) : [path.join(dir, e.name)]);
-const plain = md => fs.readFileSync(at('publish', md), 'utf8').replace(/^<.*\n/gm, '').replace(/^portwatch-verify-.*\n/gm, '').replace(/^!\[.*\n\n?/gm, '').replace(/\n{3,}/g, '\n\n').replace(/\r?\n/g, '\r\n');
+const read = md => fs.readFileSync(at('publish', md), 'utf8').replace(/\r/g, '').replaceAll('VERSION', version); // VERSION: the one of this release
+const plain = md => read(md).replace(/^<.*\n/gm, '').replace(/^portwatch-verify-.*\n/gm, '').replace(/^!\[.*\n\n?/gm, '').replace(/\n{3,}/g, '\n\n').replace(/\r?\n/g, '\r\n');
 
 // ---- the mod
 const mod = fresh(path.join(out, `Patchbay-${version}`));
@@ -21,6 +22,11 @@ copy(at('patchbay_sounds'), mod('scripts', 'patchbay_sounds'));
 copy(at('panel', 'build', 'patchbay-panel.asi'), mod('plugins', 'patchbay-panel.asi'));
 // Names of their own, so that they do not land on VISE's.
 for (const [from, to] of [['README.md', 'Patchbay README.txt'], ['CREDITS.md', 'Patchbay CREDITS.txt'], ['LICENSE', 'Patchbay LICENSE.txt'], ['CHANGELOG.md', 'Patchbay CHANGELOG.txt']]) fs.writeFileSync(mod(to), plain(from));
+// How to install it on a page of its own, to be read in Notepad: no web markup, and the table as a list.
+const notepad = md => 'PATCHBAY ' + version + ' - HOW TO INSTALL IT\r\n' + md.replace(/\r/g, '').replace(/^## Install\n/, '').replace(/^\|(---\|)+\n/gm, '').replace(/^\| What you see .*\n/gm, '')
+	.replace(/^\| (.*?) \| (.*?) \|$/gm, '* $1\n    -> $2').replace(/\[([^\]]*)\]\((https?:[^)]*)\)/g, '$1 ($2)').replace(/^ *```\n/gm, '').replace(/\*\*/g, '').replace(/^### (.*)$/gm, (_, t) => t.toUpperCase() + '\n' + '-'.repeat(t.length))
+	.replace(/^(.*)$/gm, l => /\|--|`--/.test(l) ? l : l.replace(/`/g, '')).replace(/\n/g, '\r\n');
+fs.writeFileSync(mod('Patchbay INSTALL.txt'), notepad(plain('README.md').match(/## Install\r\n[\s\S]*?(?=## Controls)/)[0]));
 
 // ---- the drone model
 const kite = fresh(path.join(out, `Patchbay-Kite-model-${version}`));
@@ -38,7 +44,7 @@ for (const n of fs.readdirSync(path.join(out, 'github'))) if (n !== '.git') fs.r
 const git = (...p) => path.join(out, 'github', ...p);
 for (const n of ['patchbay.luau', 'lib', 'patchbay_sounds', 'tests', 'tools']) copy(at(n), git(n), [/tests[\\/]convert\.py$/]);
 copy(at('panel'), git('panel'), [/panel[\\/]build[\\/]/]);
-for (const n of ['README.md', 'CREDITS.md', 'LICENSE', 'CHANGELOG.md', 'DEVELOPING.md']) copy(at('publish', n), git(n));
+for (const n of ['README.md', 'CREDITS.md', 'LICENSE', 'CHANGELOG.md', 'DEVELOPING.md']) fs.writeFileSync(git(n), read(n));
 copy(at('publish'), git('publish'), [/publish[\\/](UPLOAD|KITE)/]);
 copy(at('publish', 'images'), git('images'));
 fs.writeFileSync(git('.gitignore'), 'release/\npanel/build/\ndrone/\n*.kite\n*.glb\n*.obj\n*.zdr\n*.ztyp\n*.dgtex\nnode_modules/\n');
