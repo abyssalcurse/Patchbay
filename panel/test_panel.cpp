@@ -3,6 +3,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include "neighbour.hpp"
 #include "ps_pads.hpp"
 #include "screen.hpp"
 #undef small // of Windows
@@ -46,13 +47,30 @@ static vise_status_t VISE_CALL h_tick(void *, vise_tick_fn fn, void *, vise_hand
 static vise_status_t VISE_CALL h_untick(void *, vise_handle_t) { g_tick = nullptr; return VISE_OK; }
 static vise_status_t VISE_CALL h_cap(void *, vise_str_view_t name, int32_t *out) { const std::string n(name.data, name.len); *out = n == "hooks" || (g_menus && n == "pause_menu") ? 1 : 0; return VISE_OK; }
 static vise_status_t VISE_CALL h_image(void *, vise_target_image_info_v1 *i) { i->base_address = g_base; i->image_size = 184995840; i->coff_timestamp = g_stamp; return VISE_OK; }
+// The source of the pause list, as the game has it in memory: rows with a name of their own, linked to each other.
+struct Node { uint8_t raw[0x68]{}; };
+template <class T> static T &on(void *n, size_t o) { return *reinterpret_cast<T *>(static_cast<uint8_t *>(n) + o); }
+static std::vector<void *> nodes(void *list) { std::vector<void *> out; for (void *c = on<void *>(list, 0x48); c; c = on<void *>(c, 0x30)) out.push_back(c); return out; }
+static Node *row(const char *name) { auto *r = new Node, *n = new Node; const uint32_t size = static_cast<uint32_t>(std::strlen(name)) + 1; char *text = new char[size]; std::memcpy(text, name, size); on<const char *>(n, 0) = "Name"; on<uint8_t>(n, 0x1A) = 0x20; on<char *>(n, 0x50) = text; on<uint32_t>(n, 0x58) = on<uint32_t>(n, 0x5C) = size; on<void *>(r, 0x48) = n; return r; }
+static char *name(void *r) { return on<char *>(on<void *>(r, 0x48), 0x50); }
+static void *copy_node(void *r) { return row(name(r)); }
+static void link_node(void *what, void *behind) { on<void *>(what, 0x30) = on<void *>(behind, 0x30); on<void *>(what, 0x28) = on<void *>(behind, 0x28); on<void *>(behind, 0x30) = what; }
+static Node *pause_list() { auto *list = new Node; void *last = nullptr; for (const char *n : {"PREFAB_List_Item_Map", "PREFAB_List_Item_Game", "PREFAB_List_Item_Store", "PREFAB_List_Item_Help", "PREFAB_List_Item_Photo", "PREFAB_List_Item_Settings", "Stack"}) { Node *r = row(n); on<void *>(r, 0x28) = list; (last ? on<void *>(last, 0x30) : on<void *>(list, 0x48)) = r; last = r; } return list; }
+// What the player reads, as VISE and Vice Patch name the rows (VISE 0.9.8, Vice Patch 1.1.0).
+static std::string menu_reads(void *list, bool vise_first, const std::function<void()> &vice_patch)
+{
+    const auto vise = [&] { const auto all = nodes(list); if (all.size() == 7) { void *mine = copy_node(all[5]); std::memcpy(name(mine), "00000102", 8); link_node(mine, all[5]); } }; if (vise_first) vise(); vice_patch(); if (!vise_first) vise();
+    std::vector<std::string> says = {"Map", "Game", "Store", "Help", "Photo Studio"}; const size_t rows = nodes(list).size() - 1; while (says.size() < rows) says.push_back("Settings"); if (rows > 6) says[6] = "Patchbay";
+    std::vector<size_t> left; for (size_t i = rows; i-- > 0;) if (says[i] == "Settings") left.push_back(i); if (left.size() >= 3) { says[left[1]] = "Mods"; says[left[0]] = "Exit game"; }
+    std::string out; for (size_t i = 5; i < rows; ++i) out += (i > 5 ? ", " : "") + says[i]; return out;
+}
 static int g_busy = 0; // so many times a hook cannot be written just then
 static vise_status_t VISE_CALL h_hook(void *, const vise_hook_desc_v1 *d, vise_handle_t *out)
 {
     if (d->target_rva >= 0x00500000 && d->target_rva < 0x00510000 && g_busy > 0) { --g_busy; return VISE_ERR_UNAVAILABLE; }
     if (d->target_rva == 0x00505000) return VISE_ERR_NOT_SUPPORTED;
     if (d->size != sizeof(*d) || d->flags != 0 || d->reserved != 0 || !d->detour || !d->original) return VISE_ERR_INVALID_ARG;
-    *d->original = d->target_rva == 0x0446A810 ? reinterpret_cast<void *>(&alarm_call) : reinterpret_cast<void *>(&game);
+    *d->original = d->target_rva == 0x04FB59E0 ? reinterpret_cast<void *>(&link_node) : d->target_rva == 0x0446A810 ? reinterpret_cast<void *>(&alarm_call) : reinterpret_cast<void *>(&game);
     g_hooks[d->target_rva] = d->detour;
     out->id = static_cast<decltype(out->id)>(g_hooks.size());
     return VISE_OK;
@@ -64,6 +82,7 @@ static vise_status_t VISE_CALL h_emit(void *, vise_str_view_t name, vise_str_vie
 static void check(bool ok, const char *what) { const Hold h(g_lock); if (!ok) { ++g_bad; std::printf("FAIL  %s\n", what); for (auto &l : g_log) std::printf("      %s\n", l.c_str()); } }
 static int said(const std::string &part) { const Hold h(g_lock); int n = 0; for (auto &l : g_log) n += l.find(part) != std::string::npos; return n; }
 static vise_str_view_t view(const std::string &s) { return {s.data(), static_cast<decltype(vise_str_view_t::len)>(s.size())}; }
+constexpr auto &neighbour_copy = neighbour::kCopyCode; constexpr auto &neighbour_link = neighbour::kLinkCode;
 // As in the game: an order arrives at the next turn, not at once.
 static std::vector<std::pair<std::string, std::string>> g_waiting;
 static void send(const std::string &what, const std::string &json = "") { g_waiting.emplace_back(what, json); }
@@ -210,6 +229,26 @@ int main(int, char **argv)
         order("\"on\""); check(g_label == "Patchbay" && g_entry.flags == VISE_PAUSE_ENTRY_FLAG_TOP_LEVEL && g_entry.size == sizeof(g_entry) && said("is in the pause menu") == 1, "it is not in the pause menu"); order("\"on\""); check(said("is in the pause menu") == 1, "twice");
         if (g_entry.on_select == nullptr) { std::printf("panel: FAILED\n"); return 1; } check(g_entry.on_select(nullptr, vise_handle_t{701}) == 1 && !g_events.empty() && g_events.back() == "patchbay.page \"open\"", "to pick it does nothing");
         order("\"\""); check(g_label.empty(), "the mod goes, the line stays"); order("\"on\""); check(g_label == "Patchbay", "a second time");
+        // Next to Vice Patch. First as it was up to 2.12, which is what a player saw; then with this plugin.
+        {
+            order("\"\""); const HMODULE other = LoadLibraryA("build\\test\\VicePatch.dll"); if (!other) { std::printf("FAIL  no pretend Vice Patch\n"); return 1; } g_log.clear(); g_hooks.clear();
+            const auto add = reinterpret_cast<void(__cdecl *)(void *, void *(*)(void *), void (*)(void *, void *))>(reinterpret_cast<void *>(GetProcAddress(other, "vp_add"))); void *const list_was = pause_list(); check(menu_reads(list_was, false, [&] { add(list_was, &copy_node, &link_node); }) == "Settings, Patchbay, Settings", "the clash is not what was seen");
+            order("\"on\""); for (int i = 0; i < 5; ++i) tick(); check(g_label.empty() && g_hooks.empty(), "it does not wait for Vice Patch");
+            // The game's functions, and Vice Patch in front of the one for presses, through a jump nearby.
+            const auto room = [&](uint32_t at) { return static_cast<uint8_t *>(VirtualAlloc(reinterpret_cast<void *>((g_base + at) & ~0xFFFull), 0x2000, MEM_COMMIT, PAGE_EXECUTE_READWRITE)) + (at & 0xFFF); }; uint8_t *route = room(0x022BEE30), *copy = room(0x040786E0), *link = room(0x04FB59E0), *island = room(0x022D0000);
+            std::memcpy(copy, neighbour_copy, sizeof(neighbour_copy)); const uint8_t rest[] = {0x48, 0x89, 0xF9, 0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xD0, 0x48, 0x83, 0xC4, 0x20, 0x5B, 0x5F, 0x5E, 0x41, 0x5E, 0x41, 0x5F, 0xC3}; std::memcpy(copy + sizeof(neighbour_copy), rest, sizeof(rest)); const uint64_t to_copy = num(reinterpret_cast<void *>(&copy_node)); std::memcpy(copy + sizeof(neighbour_copy) + 5, &to_copy, 8); std::memcpy(link, neighbour_link, sizeof(neighbour_link));
+            island[0] = 0xFF; island[1] = 0x25; std::memset(island + 2, 0, 4); const uint64_t to_route = num(reinterpret_cast<void *>(GetProcAddress(other, "vp_route"))); std::memcpy(island + 6, &to_route, 8); route[0] = 0xE9; const int32_t rel = static_cast<int32_t>(island - (route + 5)); std::memcpy(route + 1, &rel, 4);
+            tick(); check(g_label == "Patchbay" && g_hooks.size() == 1 && g_hooks.count(0x04FB59E0) == 1 && said("next to the lines of Vice Patch") == 1, "no line next to Vice Patch"); const auto with = reinterpret_cast<void (*)(void *, void *)>(g_hooks[0x04FB59E0]);
+            for (const bool vise_first : {false, true}) { void *l = pause_list(); const std::string reads = menu_reads(l, vise_first, [&] { add(l, &copy_node, with); }); check(reads == "Settings, Patchbay, Mods, Exit game", reads.c_str()); std::vector<std::string> names; for (void *r : nodes(l)) names.push_back(name(r)); std::sort(names.begin(), names.end()); check(names.size() == 10 && std::adjacent_find(names.begin(), names.end()) == names.end(), "two rows with one name"); }
+            tick(); tick(); check(said("side by side") == 1, "the log says nothing of it");
+            // Only for Vice Patch, only with a line, and only in a list as the game makes it.
+            const auto untouched = [&](void *l, const char *what) { const size_t was = nodes(l).size(); add(l, &copy_node, with); check(nodes(l).size() == was + 2, what); }; void *l = pause_list(); void *mine = copy_node(nodes(l)[5]); with(mine, nodes(l)[5]); check(nodes(l).size() == 8, "a call from somebody else"); untouched(l, "a list with a row of another mod");
+            l = pause_list(); on<uint8_t>(on<void *>(nodes(l)[5], 0x48), 0x1A) = 0; untouched(l, "a name that is not the row's own"); l = pause_list(); add(l, &copy_node, with); check(nodes(l).size() == 10, "it has stopped working");
+            order("\"\""); check(g_label.empty(), "the mod goes, the line next to Vice Patch stays"); untouched(pause_list(), "a row without a line for it"); order("\"on\""); l = pause_list(); add(l, &copy_node, with); check(nodes(l).size() == 10, "the line is back"); l = pause_list(); on<void *>(nodes(l)[2], 0x48) = reinterpret_cast<void *>(uint64_t{0x10}); add(l, &copy_node, with); check(nodes(l).size() == 9, "nonsense in memory"); untouched(pause_list(), "it goes on after a fault"); stop(&host); check(g_subs.empty(), "stop");
+            // Where the game's functions are others, Vice Patch's lines stay whole, and Patchbay has none.
+            copy[3] ^= 1; g_log.clear(); g_hooks.clear(); check(init(&host, &info) == VISE_OK, "init"); order("\"on\""); for (int i = 0; i < 5; ++i) tick(); check(g_label.empty() && g_hooks.empty() && said("it would break those of Vice Patch") == 1, "it breaks Vice Patch's lines"); order("\"on\""); copy[3] ^= 1; stop(&host);
+            FreeLibrary(other); check(GetModuleHandleA("VicePatch.dll") == nullptr, "the pretend Vice Patch stays"); g_log.clear(); check(init(&host, &info) == VISE_OK, "init"); tick(); order("\"on\""); check(g_label == "Patchbay" && said("next to") == 0, "without Vice Patch");
+        }
         // The page over it, in a window off the screen that plays the game. Nothing ticks, as in the paused game.
         const auto list = [&](const std::string &json) { const auto subs = g_subs; for (auto &[id, sub] : subs) if (sub.first == "patchbay.list") sub.second(nullptr, view(sub.first), view(json)); };
         const auto newest = [&] { const Hold h(g_lock); return g_events.empty() ? std::string() : g_events.back(); }; const auto until_so = [&](const std::function<bool()> &so, int ms = 3000) { for (int i = 0; i < ms / 5 && !so(); ++i) Sleep(5); return so(); };
@@ -257,7 +296,7 @@ int main(int, char **argv)
     std::memcpy(reinterpret_cast<uint8_t *>(g_base) + 0x0446A780 + 0x31, &hash, 8);
     const uint64_t alarm_hash = 0x458EBEB961382E0Aull; std::memcpy(reinterpret_cast<uint8_t *>(g_base) + 0x0446A810 + 0x31, &alarm_hash, 8);
     g_log.clear(); g_events.clear(); g_undone = 0; game_code(); g_busy = 3;
-    check(init(&host, &info) == VISE_OK && g_tick && g_hooks.size() == 2 && g_hooks.count(0x02DFDDF0) && g_hooks.count(0x0446A810) && said("2.12 ready") == 1, "it does not start");
+    check(init(&host, &info) == VISE_OK && g_tick && g_hooks.size() == 2 && g_hooks.count(0x02DFDDF0) && g_hooks.count(0x0446A810) && said("2.13 ready") == 1, "it does not start");
     if (g_hooks.size() != 2) return 1;
     const uint64_t hit_first = GetTickCount64(); while (said("can be held back") < 6 && GetTickCount64() - hit_first < 5000) { tick(); Sleep(5); }
     for (const uint32_t rva : {0x00501000u, 0x00502000u, 0x00503000u, 0x00504000u, 0x00506000u, 0x00507000u, 0x0050C000u}) check(g_hooks.count(rva) == 1, "a function that sets the alarm bit is not found");

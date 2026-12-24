@@ -20,6 +20,7 @@ copy(at('patchbay.luau'), mod('scripts', 'patchbay.luau'));
 copy(at('lib'), mod('scripts', 'lib'));
 copy(at('patchbay_sounds'), mod('scripts', 'patchbay_sounds'));
 copy(at('panel', 'build', 'patchbay-panel.asi'), mod('plugins', 'patchbay-panel.asi'));
+copy(at('setup'), mod());
 // Names of their own, so that they do not land on VISE's.
 for (const [from, to] of [['README.md', 'Patchbay README.txt'], ['CREDITS.md', 'Patchbay CREDITS.txt'], ['LICENSE', 'Patchbay LICENSE.txt'], ['CHANGELOG.md', 'Patchbay CHANGELOG.txt']]) fs.writeFileSync(mod(to), plain(from));
 // How to install it on a page of its own, to be read in Notepad: no web markup, and the table as a list.
@@ -42,7 +43,7 @@ fs.writeFileSync(kite('drone', 'convert', 'from_my_game', 'PUT THE TWO FILES HER
 fs.mkdirSync(path.join(out, 'github'), { recursive: true });
 for (const n of fs.readdirSync(path.join(out, 'github'))) if (n !== '.git') fs.rmSync(path.join(out, 'github', n), { recursive: true, force: true });
 const git = (...p) => path.join(out, 'github', ...p);
-for (const n of ['patchbay.luau', 'lib', 'patchbay_sounds', 'tests', 'tools']) copy(at(n), git(n), [/tests[\\/]convert\.py$/]);
+for (const n of ['patchbay.luau', 'lib', 'patchbay_sounds', 'setup', 'tests', 'tools']) copy(at(n), git(n), [/tests[\\/]convert\.py$/]);
 copy(at('panel'), git('panel'), [/panel[\\/]build[\\/]/]);
 for (const n of ['README.md', 'CREDITS.md', 'LICENSE', 'CHANGELOG.md', 'DEVELOPING.md']) fs.writeFileSync(git(n), read(n));
 copy(at('publish'), git('publish'), [/publish[\\/](UPLOAD|KITE)/]);
@@ -68,7 +69,8 @@ for (const n of [`Patchbay-${version}`, `Patchbay-Kite-model-${version}`]) {
   sums.push(crypto.createHash('sha256').update(fs.readFileSync(zip)).digest('hex') + '  ' + n + '.zip');
   console.log(n + '.zip', (fs.statSync(zip).size / 1048576).toFixed(1) + ' MB,', files(path.join(out, n)).length, 'files');
 }
-for (const n of [`Patchbay-${version}`, `Patchbay-Kite-model-${version}`]) fs.rmSync(path.join(out, n), { recursive: true, force: true }); // they are in the zips
+// The mod also stays there as it is in the zip, ready for its own setup; the drone, and older ones that this script left, go.
+for (const n of fs.readdirSync(out)) if (/^Patchbay-(Kite-model-)?\d+\.\d+\.\d+$/.test(n) && n !== `Patchbay-${version}`) fs.rmSync(path.join(out, n), { recursive: true, force: true });
 fs.writeFileSync(path.join(out, 'UPLOAD TEXTS.md'), fs.readFileSync(at('publish', 'UPLOAD TEXTS.md'), 'utf8').replaceAll('VERSION', version));
 fs.writeFileSync(path.join(out, 'SHA256.txt'), sums.join('\n') + '\n');
 const g = files(git()); console.log('github', (g.reduce((n, f) => n + fs.statSync(f).size, 0) / 1048576).toFixed(1) + ' MB,', g.length, 'files, the largest', (Math.max(...g.map(f => fs.statSync(f).size)) / 1048576).toFixed(1) + ' MB');

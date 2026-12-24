@@ -13,6 +13,7 @@ $lines = @('@echo off', "call `"$vars`" >nul 2>nul", "cd /d `"$here`"",
 	'ml64 /nologo /c /Fo build\test\ways.obj ways.asm', $stop,
 	"cl $flags /LD panel.cpp build\test\ways.obj /Fe:build\patchbay-panel.asi /link /NOIMPLIB /NOEXP", $stop,
 	"cl $flags /LD fake_xinput.cpp /Fe:build\test\xinput1_4.dll /link /NOIMPLIB /NOEXP", $stop,
+	"cl $flags /LD fake_vice_patch.cpp /Fe:build\test\VicePatch.dll /link /NOIMPLIB /NOEXP", $stop,
 	"cl $flags test_panel.cpp /Fe:build\test\test_panel.exe", $stop,
 	'exit /b 0')
 $cmd = Join-Path $work 'build.cmd'

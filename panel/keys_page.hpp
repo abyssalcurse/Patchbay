@@ -362,7 +362,7 @@ public:
         d.sweep(1449, 236.5f, 500, 2, pink, {253, 138, 180, 0});
         wrap(d, about, 1214, 272, d.width - 1214 - 56, white);
         if (column_ == 1 && !last && !waits_)
-            wrap(d, ps_ && by_pad_ ? "L1 + D-pad left always opens the scanner." : "LB + D-pad left always opens the scanner.", 1214, 760, d.width - 1214 - 56, {249, 249, 249, 0.6f});
+            wrap(d, ps_ ? "L1 + D-pad left always opens the scanner." : "LB + D-pad left always opens the scanner.", 1214, 760, d.width - 1214 - 56, {249, 249, 249, 0.6f});
         if (was_.pointer && was_.x >= 0) {
             d.rect(was_.x - 8, was_.y - 8, 16, 16, dark, 8);
             d.rect(was_.x - 5.5f, was_.y - 5.5f, 11, 11, white, 5.5f);

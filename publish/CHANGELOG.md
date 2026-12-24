@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.69.1
+- **With Vice Patch installed, its "Mods" and "Exit game" are back in the pause menu.** Patchbay 0.69.0 had pushed them out and left a second, dead "Settings" there. Now all of them stand side by side.
+- **`Patchbay SETUP.cmd`** installs, updates and uninstalls the mod with a double click. By hand works as before.
+- On a PlayStation controller the page for keys and buttons says `L1` in its last line too, not `LB`.
+- `patchbay-panel.asi` is 2.13: copy both folders if you update by hand.
+
 ## 0.69.0
 - **Change keys and controller buttons right in the pause menu:** pick Patchbay there, and the page opens in the look of the game's own settings, for keyboard and controller. It is in the app too, under SETTINGS, Controls. A key that is taken changes places with the old one, and all hints on the screen follow. `LB` + d-pad left always opens the scanner.
 - One more file in `scripts\lib`, `patchbay_keys.luau`, and a new plugin, `patchbay-panel.asi` 2.12: copy both folders when you update.

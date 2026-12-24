@@ -49,6 +49,7 @@
 // away. Since 2.12 the page comes up right there, over the open pause menu, though no script runs then: patchbay.list says what there is to change, keys_page.hpp
 // is the page, screen.hpp the window it is drawn in, and patchbay.binds says what was changed. Where that does not work, patchbay.page "open" goes out, and the
 // mod shows a page of its own once the pause menu is closed. See the end of this file.
+// Vice Patch has lines in that menu too, and since 2.13 all of them get along: neighbour.hpp.
 
 #include <vise.hpp>
 
@@ -70,6 +71,7 @@
 #include <vector>
 
 #include "keys_page.hpp"
+#include "neighbour.hpp"
 #include "ps_pads.hpp"
 #include "screen.hpp"
 
@@ -104,6 +106,7 @@ vise::Host g_host(nullptr);
 vise_handle_t g_tick{}, g_hook{}, g_alarm_hook{}, g_order[8]{};
 bool g_ready = false;
 uint64_t g_base = 0;
+uint64_t g_image = 0, g_image_size = 0; // of the game, whichever build it is
 std::atomic<int> g_lines{0}; // also from the thread of the page
 std::vector<std::string> g_queue; // lines for the log, a few each turn
 
@@ -1358,8 +1361,101 @@ void VISE_CALL on_list(void *, vise_str_view_t, vise_str_view_t payload)
         say("patchbay-panel: the list of keys makes no sense, so there is no page over the pause menu");
 }
 
+// Whether Patchbay's line can go into the menu without breaking Vice Patch's.
+enum Near { kAlone, kWait, kFits, kClash };
+Near g_near = kAlone;
+vise_handle_t g_link_hook{};
+uint64_t g_near_from = 0;
+bool g_wanted = false; // the mod wants its line
+uint32_t g_made_said = 0;
+
+// Whether the function starts with a jump that ends up in this DLL.
+bool leads_into(uint64_t function, HMODULE dll) noexcept
+{
+    uint8_t head[14]{};
+    if (!peek(function, head, sizeof(head)) || head[0] != 0xE9)
+        return false;
+    int32_t far_off = 0;
+    std::memcpy(&far_off, head + 1, 4);
+    uint64_t to = function + 5 + static_cast<uint64_t>(static_cast<int64_t>(far_off));
+    if (peek(to, head, sizeof(head)) && head[0] == 0xFF && head[1] == 0x25 && head[2] == 0 && head[3] == 0 && head[4] == 0 && head[5] == 0)
+        std::memcpy(&to, head + 6, 8);
+    HMODULE owner = nullptr;
+    return GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(to), &owner) != 0 && owner == dll;
+}
+
+Near beside_vice_patch()
+{
+    if (g_near == kFits || g_near == kClash)
+        return g_near;
+    const HMODULE dll = GetModuleHandleW(L"VicePatch.dll");
+    if (dll == nullptr)
+        return kAlone;
+    const uint64_t now = GetTickCount64(), at = reinterpret_cast<uint64_t>(dll);
+    if (g_near_from == 0)
+        g_near_from = now;
+    const bool late = now - g_near_from > 30000;
+    // It looks at the two functions once, right before it goes in front of a third one, and draws its rows over the menu if they are not as they were.
+    if (g_image != 0 && !leads_into(g_image + neighbour::kRouteAt, dll) && !late)
+        return kWait;
+    IMAGE_DOS_HEADER dos{};
+    IMAGE_NT_HEADERS64 nt{};
+    uint8_t code[sizeof(neighbour::kCopyCode)]{};
+    vise_status_t st = VISE_ERR_NOT_SUPPORTED;
+    if (g_image != 0 && neighbour::kLinkAt < g_image_size && peek(g_image + neighbour::kCopyAt, code, sizeof(code)) && std::memcmp(code, neighbour::kCopyCode, sizeof(code)) == 0 &&
+        peek(at, &dos, sizeof(dos)) && peek(at + static_cast<uint32_t>(dos.e_lfanew), &nt, sizeof(nt))) {
+        neighbour::g_copy = reinterpret_cast<neighbour::CopyRow>(g_image + neighbour::kCopyAt);
+        vise_hook_desc_v1 desc{};
+        desc.size = sizeof(desc);
+        desc.target_rva = neighbour::kLinkAt;
+        desc.detour = reinterpret_cast<void *>(&neighbour::link_row);
+        desc.original = reinterpret_cast<void **>(&neighbour::g_link);
+        desc.expected = neighbour::kLinkCode;
+        desc.expected_len = sizeof(neighbour::kLinkCode);
+        st = g_host.register_hook(&desc, &g_link_hook);
+        if (st == VISE_ERR_UNAVAILABLE && !late)
+            return kWait; // it could not be written just now
+    }
+    if (st != VISE_OK)
+        return g_near = kClash;
+    neighbour::g_from = at;
+    neighbour::g_to = at + nt.OptionalHeader.SizeOfImage;
+    return g_near = kFits;
+}
+
+// Puts the line into the menu, as soon as that does no harm.
+void line_up()
+{
+    if (!g_wanted || vise_handle_valid(g_entry))
+        return;
+    const Near how = g_host.has_pause_menu() ? beside_vice_patch() : kAlone;
+    if (how == kWait)
+        return;
+    g_wanted = false;
+    if (how == kClash) {
+        say("patchbay-panel: no line for Patchbay in the pause menu, as it would break those of Vice Patch. Keys and buttons can be changed in the app, SETTINGS, Controls");
+        return;
+    }
+    vise_pause_entry_desc_v1 desc{};
+    desc.size = sizeof(desc);
+    desc.flags = VISE_PAUSE_ENTRY_FLAG_TOP_LEVEL;
+    desc.label = vise::view("Patchbay");
+    desc.on_select = &on_picked;
+    desc.on_command = &on_menu_press;
+    const auto st = g_host.has_pause_menu() ? g_host.register_pause_entry(&desc, &g_entry) : VISE_ERR_NOT_SUPPORTED;
+    if (st != VISE_OK)
+        g_entry = {};
+    neighbour::g_line = st == VISE_OK;
+    if (st == VISE_OK)
+        say("patchbay-panel: Patchbay is in the pause menu, for keys and buttons%s", how == kFits ? ", next to the lines of Vice Patch" : "");
+    else
+        say("patchbay-panel: the pause menu does not take a line for Patchbay (%d). Keys and buttons can be changed in the app, SETTINGS, Controls", static_cast<int>(st));
+}
+
 void leave_menu() noexcept
 {
+    g_wanted = false;
+    neighbour::g_line = false;
     g_stage.store(kShut);
     if (g_page_thread.joinable())
         g_page_thread.join();
@@ -1372,26 +1468,19 @@ void VISE_CALL on_menu(void *, vise_str_view_t, vise_str_view_t payload)
 {
     if (payload.data == nullptr || std::string_view(payload.data, payload.len) != "\"on\"")
         return leave_menu();
-    if (vise_handle_valid(g_entry))
-        return;
-    vise_pause_entry_desc_v1 desc{};
-    desc.size = sizeof(desc);
-    desc.flags = VISE_PAUSE_ENTRY_FLAG_TOP_LEVEL;
-    desc.label = vise::view("Patchbay");
-    desc.on_select = &on_picked;
-    desc.on_command = &on_menu_press;
-    const auto st = g_host.has_pause_menu() ? g_host.register_pause_entry(&desc, &g_entry) : VISE_ERR_NOT_SUPPORTED;
-    if (st != VISE_OK)
-        g_entry = {};
-    if (st == VISE_OK)
-        say("patchbay-panel: Patchbay is in the pause menu, for keys and buttons");
-    else
-        say("patchbay-panel: the pause menu does not take a line for Patchbay (%d). Keys and buttons can be changed in the app, SETTINGS, Controls", static_cast<int>(st));
+    g_wanted = true;
+    line_up();
 }
 
 void VISE_CALL on_tick(void *, double)
 {
     ++g_ticks;
+    line_up();
+    if (const uint32_t made = neighbour::g_made.load(); made != g_made_said) {
+        if (g_made_said == 0)
+            say("patchbay-panel: Vice Patch's lines and Patchbay's were put into the pause menu side by side");
+        g_made_said = made;
+    }
     pads();
     take_over();
     for (size_t i = 0; i < g_queue.size() && i < 30; ++i)
@@ -1418,6 +1507,11 @@ void stop() noexcept
     if (vise_handle_valid(g_list_order))
         g_host.unsubscribe_event(g_list_order);
     g_menu_order = g_list_order = {};
+    if (vise_handle_valid(g_link_hook))
+        g_host.unregister_hook(g_link_hook);
+    g_link_hook = {};
+    g_near = kAlone;
+    g_near_from = 0;
     g_ps.stop();
     for (auto &order : g_order) {
         if (vise_handle_valid(order))
@@ -1499,12 +1593,16 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info)
     const vise::Host api(host);
     if (const auto st = api.check(); st != VISE_OK)
         return st;
-    if (const auto st = vise::fill_info(info, "patchbay-panel", "2.12.0", "Patchbay"); st != VISE_OK)
+    if (const auto st = vise::fill_info(info, "patchbay-panel", "2.13.0", "Patchbay"); st != VISE_OK)
         return st;
     g_host = api;
     vise_target_image_info_v1 image{};
     image.size = sizeof(image);
     bool known = api.has_hooks() && api.target_image(&image) == VISE_OK && image.coff_timestamp == 0x6AF783D4u && image.image_size == kImage;
+    if (image.base_address != 0) {
+        g_image = image.base_address;
+        g_image_size = image.image_size;
+    }
     if (known) {
         g_base = image.base_address;
         uint8_t code[0xC0]{};
@@ -1537,7 +1635,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info)
         }
         if (!there)
             api.log(VISE_LOG_WARN, "patchbay-panel: the alarm call is not where it should be, so it is not swallowed");
-        api.log(VISE_LOG_INFO, g_ready ? "patchbay-panel: 2.12 ready" : "patchbay-panel: 2.12 cannot sit in front of the game's function");
+        api.log(VISE_LOG_INFO, g_ready ? "patchbay-panel: 2.13 ready" : "patchbay-panel: 2.13 cannot sit in front of the game's function");
     }
     const struct {
         const char *name;

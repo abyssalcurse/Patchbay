@@ -10,7 +10,7 @@ controller: Xbox, PS5 (DualSense) and PS4 (DualShock 4), by cable or Bluetooth.
 <table>
 <tr><td width="50%"><img src="images/game_car.jpg" alt="Taking over a car"></td><td width="50%"><img src="images/game_camera.jpg" alt="Looking through the security camera of a bank"></td></tr>
 <tr><td width="50%"><img src="images/game_kite.jpg" alt="Flying the Kite over a street"></td><td width="50%"><img src="images/game_atm.jpg" alt="Emptying a cash machine"></td></tr>
-<tr><td width="50%"><img src="images/game_alarm.jpg" alt="Switching off the alarm of a pawn shop"></td><td width="50%"><img src="images/app.png" alt="The app on the phone: the radar, a hack spreading out, tools and settings"></td></tr>
+<tr><td width="50%"><img src="images/game_alarm.jpg" alt="Switching off the alarm of a pawn shop"></td><td width="50%"><img src="images/game_radar.jpg" alt="The radar of the app on the phone"></td></tr>
 </table>
 
 ## What you can hack
@@ -24,6 +24,8 @@ controller: Xbox, PS5 (DualSense) and PS4 (DualShock 4), by cable or Bluetooth.
 | **Cash machines** | Make them spit out their cash, and grab it before passers-by do |
 | **The Kite** | Your own drone. Fly it, hack from the air, leave it hanging over a street. Its cell jammer keeps everyone around it from calling the police |
 | **The app** | An app on your in-game phone with a live radar. Set how far a hack reaches, send it out, and watch it spread through the street. It also loses the police and blacks out the skyline |
+
+![The app on the phone: the radar, a hack spreading out, tools and settings](images/app.png)
 
 Big hacks have a lock in front of them: five minigames, from turning wires to listening for the right digit of a safe. Beat the mark on the clock and the hack
 is free. Hacking costs power, which comes back by itself, and leaves a trace: let it fill up and the police know where you are. You can switch that off.
@@ -40,16 +42,30 @@ is free. Hacking costs power, which comes back by itself, and leaves a trace: le
 - [**VISE**](https://github.com/letilav0/VISE) **0.9.8** or later, installed and working. Its page explains how. Start the game once with it: if there is a file `vise.log` in its
   folder afterwards, it works.
 
-### Step by step
+### The easy way
 
 1. **Download** `Patchbay-VERSION.zip` from the [newest release](https://github.com/abyssalcurse/Patchbay/releases/latest). Not "Source code": that is for modders.
 2. **Close the game.**
-3. **Open your VISE folder.** It is the one with `vise.log`, `vise.ini` and `vise_core.dll` in it, and with the folders `plugins` and `scripts`.
-4. **Open the zip** with a double click. You see two folders, `plugins` and `scripts`, and a few text files.
-5. **Drag `plugins` and `scripts` into your VISE folder**, onto the ones that are there. Windows puts the files together. It does not delete anything, and nothing of VISE is replaced.
+3. **Right-click the zip, choose "Extract All..."**, and click Extract. A folder opens.
+4. **Double-click `Patchbay SETUP.cmd`** in it and press Enter. It finds your VISE folder, shows it to you, and puts everything in its place.
+5. **Start the game** and load your story.
 
-   Do not use "Extract all" into a folder of its own: then everything sits one folder too deep, and nothing happens in the game.
-6. **Compare.** It should look like this:
+Windows may say that it "protected your PC", because the script is not signed. Click **More info**, then **Run anyway**. It is plain text: open `patchbay_setup.ps1` in the editor to read what it
+does. It touches only files of Patchbay, needs no administrator, and goes online only when you ask it for a newer version. You would rather not? By hand works just as well, see below.
+
+**Update:** `Patchbay SETUP.cmd` is in your VISE folder now. Double-click it and type `2`: it gets the newest version from here, checks it, and installs it. Your settings stay.
+
+**Uninstall:** the same file, `3`. It first shows what it deletes, and asks about your settings.
+
+### By hand
+
+1. **Download** the zip and **close the game**, as above.
+2. **Open your VISE folder.** It is the one with `vise.log`, `vise.ini` and `vise_core.dll` in it, and with the folders `plugins` and `scripts`.
+3. **Open the zip** with a double click. You see two folders, `plugins` and `scripts`, the setup, and a few text files.
+4. **Drag `plugins` and `scripts` into your VISE folder**, onto the ones that are there. Windows puts the files together. It does not delete anything, and nothing of VISE is replaced.
+
+   Only these two, not a folder around them: then everything sits one folder too deep, and nothing happens in the game.
+5. **Compare.** It should look like this:
 
    ```
    your VISE folder
@@ -62,7 +78,7 @@ is free. Hacking costs power, which comes back by itself, and leaves a trace: le
        `-- lib
            `-- patchbay_app.luau, patchbay_atms.luau, ...   (12 files that begin with patchbay_)
    ```
-7. **Start the game** and load your story.
+6. **Start the game** and load your story.
 
 ### Did it work?
 
@@ -80,12 +96,13 @@ patchbay: VERSION loaded; ...
 
 | What you see | What to do |
 |---|---|
-| No line with `patchbay` in `vise.log` | The files are in the wrong place, mostly one folder too deep. Compare with the picture in step 6 |
+| No line with `patchbay` in `vise.log` | The files are in the wrong place, mostly one folder too deep. Run the setup again, or compare with the picture under "By hand" |
 | `vise.log` is missing, or has an old date | VISE itself does not start. Have a look at its page first |
-| `no app`, `no cameras`, `no safes`, `no cash machines`, or a message "copy the whole lib folder" | Files are missing or old. Copy the whole `scripts` folder again |
+| `no app`, `no cameras`, `no safes`, `no cash machines`, or a message "copy the whole lib folder" | Files are missing or old. Run the setup again, or copy the whole `scripts` folder again |
 | "Needs the new patchbay-panel.asi" when you disarm an alarm | The plugin is missing or old. Some virus scanners take `.asi` files away: look into its quarantine, then copy `plugins` again |
 | `this is not the game build 1.0.2.1` | Your game is another version. All but shops' alarms may still work |
-| There is no Patchbay in the pause menu | It comes a few seconds after loading. If it stays away, the plugin is missing or older than 2.12: copy the `plugins` folder again. The same page is in the app: SETTINGS, Controls |
+| There is no Patchbay in the pause menu | It comes a few seconds after loading. If it stays away, the plugin is missing or older than 2.13: copy the `plugins` folder again. The same page is in the app: SETTINGS, Controls |
+| The pause menu has a second "Settings", and "Mods" and "Exit game" of Vice Patch are gone | That is Patchbay 0.69.0. Update to 0.69.1 or later |
 | The scanner does not open | Put your phone away first. On a controller `LB` + d-pad left always works (`L1` on PlayStation), whatever is set |
 | The controller does nothing in Patchbay, but works in the game | Update both the `scripts` and the `plugins` folder, as controllers that earlier versions missed are found since 0.67. Then look for lines with `controller:` in `vise.log`: they say how yours is heard. If it says `only the game hears it`, buttons work but sticks do not: write `game_input_fallback = on` below `[vise]` in `vise.ini`. If it says the buttons `count as keys`, switch off Steam Input for the game or its launcher |
 | You have a lot of scripts, and Patchbay is not loaded | VISE runs only so many at once. In `vise.ini`, under `[luau]`, raise `max_scripts` |
@@ -94,17 +111,16 @@ patchbay: VERSION loaded; ...
 Still stuck? [Open an issue](https://github.com/abyssalcurse/Patchbay/issues) and attach your `vise.log`. Look through it first: folder names in it can
 contain your Windows user name.
 
-### Update
+### Update or remove by hand
 
-The same steps with the new zip. When Windows asks, choose **Replace the files in the destination**. Your settings stay.
+To update, the same steps with the new zip. When Windows asks, choose **Replace the files in the destination**. Your settings stay.
 
-### Remove
-
-Close the game and delete these, and only these:
+To remove it, close the game and delete these, and only these:
 
 - `plugins\patchbay-panel.asi`
 - `scripts\patchbay.luau` and the folder `scripts\patchbay_sounds`
 - in `scripts\lib`, the 12 files that begin with `patchbay_`. Leave the others: they belong to VISE and other mods
+- `Patchbay SETUP.cmd` and `patchbay_setup.ps1`, if they are there
 - your settings, if you like: `scripts\.data\patchbay.json`
 
 ## Controls
@@ -128,6 +144,10 @@ their own names and signs.
 **Change any key or button:** pick **Patchbay** in the pause menu, which opens a page like the game's own settings right there, or **Controls** in the app under SETTINGS. `Enter` or `A` on a line asks for a new one, `R` or `X` resets it. `LB` + d-pad left always opens the scanner, so you cannot lock yourself out. In the app under SETTINGS you can also change how the scanner
 opens, switch off the police trace, and more.
 
+<table>
+<tr><td width="19%"><img src="images/game_menu.jpg" alt="Patchbay in the pause menu"></td><td width="81%"><img src="images/game_keys.jpg" alt="The page for keys and buttons"></td></tr>
+</table>
+
 ## Good to know
 
 - **A crash guard.** What no other mod has done before is tried carefully: if the game goes down over it, Patchbay remembers and leaves it out from then on.
@@ -135,7 +155,7 @@ opens, switch off the police trace, and more.
   Windows. To change them, edit and run `tools/make_sounds.js`. To switch them off: "Radio calls" in SETTINGS.
 - **The plugin** only changes the shop whose alarm you switch off, in memory, and puts itself in front of the game's function that raises an alarm. It checks the
   game build first and does nothing on another one. Some virus scanners do not like any `.asi` file; its source is in `panel/`, with the script that builds it.
-- **Other mods** that change shops' alarms, or use the same keys, can get in its way.
+- **Other mods** that change shops' alarms, or use the same keys, can get in its way. With Vice Patch it shares the pause menu: Patchbay, Mods and Exit game stand side by side.
 - Not everything has been tried in every place yet. If something does not work, see [If something does not work](#if-something-does-not-work).
 - Without the plugin (`plugins\patchbay-panel.asi`) the rest still works, but shops' alarms cannot be switched off.
 
