@@ -11,6 +11,7 @@ It stands on the work of others. None of their code is in it, except where it sa
   made with its `npc_director`; both are installed by VISE and not part of this download.
 - **Leonida Exchange by Geovannisz** (MIT), and through it **Palmshift** and **Phone Kit**: how to show an app on the phone's own screen, and which of the
   game's actions to hold back meanwhile.
+- **What PlayStation controllers send** is described by many, among them the SDL project (zlib license) and the notes of nondebug. No code of theirs is in the plugin.
 - **VICEHUSTLING, measurements by sylvester** (CC BY-NC 4.0): where the phone's display is on the screen. Patchbay started from those numbers and corrected them.
 - **Grand Theft Drone VI by LinuxStork** (GPL-3.0): which picture effect the game gives its drones.
 - **Kerosene by ACDevkit** (MIT): the names of police and guard models, by way of VISE's menu.

@@ -1,27 +1,51 @@
 -- Who the people of the city are, for Patchbay. This file belongs in scripts/lib. All of it is invented, except the names of
--- the models that are police and guards: those are from the list in VISE's menu (from Kerosene, MIT).
+-- the models that are police and guards: those are from the list in VISE's menu (from Kerosene, MIT). Many first and last names are
+-- ones that are common in Florida; who gets which is chance, and nobody real is meant.
 
 local People = {}
 
-local FIRST = { "Ade", "Bryn", "Cass", "Dov", "Emi", "Farrow", "Gil", "Hollis", "Ines", "Juno", "Kit", "Lior",
-	"Marlo", "Nico", "Oakley", "Perrin", "Quill", "Remy", "Sol", "Tamsin" }
-local LAST = { "Abara", "Birch", "Calloway", "Dunmore", "Estrada", "Fenn", "Garrow", "Hale", "Ibarra", "Jessup",
-	"Kwan", "Lindqvist", "Moreau", "Nakata", "Osei", "Pruitt", "Rook", "Sandoval", "Tran", "Voss" }
-local WORK = { "Pool cleaner", "Night-shift baker", "Boat insurer", "Karaoke host", "Tile fitter", "Airport barber",
-	"Mattress reviewer", "Crab wholesaler", "Substitute teacher", "Wedding DJ", "Lift inspector", "Dog groomer" }
-local QUIRK = { "Owes a friend a kayak", "Owns eleven identical shirts", "Fakes a limp at work",
-	"Banned from one bingo hall", "Writes angry letters to weather apps", "Has never finished a book",
-	"Rents out a parking spot they do not own", "Collects hotel pens", "Secretly hates the beach",
-	"Runs a fan page for a bridge", "Three unpaid parking tickets", "Practises speeches in the car" }
+local FIRST = { "Ade", "Bryn", "Cass", "Dov", "Emi", "Farrow", "Gil", "Hollis", "Ines", "Juno", "Kit", "Lior", "Marlo", "Nico", "Oakley",
+	"Perrin", "Quill", "Remy", "Sol", "Tamsin", "Robert", "William", "Kevin", "Brandon", "Travis", "Dwayne", "Earl", "Bobby",
+	"Tyrone", "Darnell", "Jose", "Luis", "Carlos", "Jorge", "Julio", "Miguel", "Alejandro", "Javier", "Raul", "Ernesto",
+	"Lazaro", "Orlando", "Mateo", "Santiago", "Andres", "Jean", "Jacques", "Wilner", "Mary", "Linda", "Patricia", "Barbara",
+	"Jessica", "Brittany", "Tiffany", "Savannah", "Daisy", "Destiny", "Shanice", "Maria", "Ana", "Rosa", "Carmen", "Yolanda",
+	"Yesenia", "Marisol", "Isabella", "Sofia", "Valentina", "Camila", "Dayana", "Marie" }
+local LAST = { "Abara", "Birch", "Calloway", "Dunmore", "Estrada", "Fenn", "Garrow", "Hale", "Ibarra", "Jessup", "Kwan", "Lindqvist",
+	"Moreau", "Nakata", "Osei", "Pruitt", "Rook", "Sandoval", "Tran", "Voss", "Rodriguez", "Garcia", "Gonzalez", "Hernandez",
+	"Martinez", "Perez", "Diaz", "Sanchez", "Alvarez", "Gutierrez", "Ramirez", "Torres", "Morales", "Ortiz", "Cruz",
+	"Castillo", "Vega", "Valdes", "Acosta", "Cardenas", "Delgado", "Fuentes", "Figueroa", "Quintero", "Leon", "Mendoza",
+	"Rojas", "Navarro", "Smith", "Johnson", "Williams", "Jones", "Davis", "Miller", "Wilson", "Thomas", "Harris", "Moore",
+	"Taylor", "Anderson", "Robinson", "Walker", "Green", "Crawford", "Hendry", "Joseph", "Pierre", "Charles", "Louis",
+	"Baptiste", "Francois", "Toussaint" }
+local WORK = { "Pool cleaner", "Night-shift baker", "Boat insurer", "Karaoke host", "Tile fitter", "Airport barber", "Mattress reviewer",
+	"Crab wholesaler", "Substitute teacher", "Wedding DJ", "Lift inspector", "Dog groomer", "Airboat guide", "Gator wrangler",
+	"Key lime pie baker", "Theme park mascot", "Citrus grower", "Cruise ship dancer", "Sandwich cook", "Storm shutter fitter",
+	"Jet ski mechanic", "Golf cart seller", "Shrimp boat deckhand", "Retirement home DJ", "Beach chair renter",
+	"Real estate agent", "Bail bond clerk", "Lifeguard", "Nail artist", "Condo board president", "Food truck owner",
+	"Cigar roller", "Manatee counter", "Scuba instructor", "Roofer", "Swamp tour driver", "Smoothie taster", "Yacht cleaner" }
+local QUIRK = { "Owes a friend a kayak", "Owns eleven identical shirts", "Fakes a limp at work", "Banned from one bingo hall",
+	"Writes angry letters to weather apps", "Has never finished a book", "Rents out a parking spot they do not own",
+	"Collects hotel pens", "Secretly hates the beach", "Runs a fan page for a bridge", "Three unpaid parking tickets",
+	"Practises speeches in the car", "Feeds a gator behind the condo", "Plays dominoes for money in the park",
+	"Fishes off the pier, catches nothing", "Restores airboats at weekends", "Dances salsa in the kitchen",
+	"Grills through every hurricane", "Breeds orchids and names each one", "Collects lawn flamingos",
+	"Walks an iguana on a leash", "Paints sunsets, only sunsets", "Races golf carts at night",
+	"Combs the beach with a metal detector", "Knows every early bird special", "Sings karaoke in three languages",
+	"Builds model cruise ships", "Rates key lime pies online", "Never misses a rocket launch", "Swears the pool is haunted",
+	"Plays pickleball five times a week", "Teaches a parrot to swear", "Has a garage full of storm noodles",
+	"Goes water-skiing in jeans", "Hunts pythons on days off", "Thinks the manatees are listening", "Sunburnt since 2009",
+	"Surfs, mostly under water" }
 
 -- Made up from the bytes of a handle, so that somebody always is the same person.
 People.invent = function(ent)
 	local h = 7
 	for i = 1, #ent do h = (h * 31 + string.byte(ent, i)) % 1000003 end
+	-- Stirred once more for each, so that people who come one after the other have nothing in common.
+	local function pick(list, k) return list[math.floor((h * k + 77) % 1000003 / 11) % #list + 1] end
 	return {
-		name = FIRST[h % #FIRST + 1] .. " " .. LAST[math.floor(h / 20) % #LAST + 1],
-		work = WORK[math.floor(h / 7) % #WORK + 1],
-		quirk = QUIRK[math.floor(h / 13) % #QUIRK + 1],
+		name = pick(FIRST, 7919) .. " " .. pick(LAST, 104729),
+		work = pick(WORK, 1299709),
+		quirk = pick(QUIRK, 15487),
 		bank = 60 + math.floor((math.floor(h / 3) % 100) * (math.floor(h / 3) % 100) / 5), -- most have a little, a few a lot: up to about $2,000
 	}
 end

@@ -40,8 +40,15 @@
 // Needs VISE 0.9.8 and the game build 1.0.2.1; on any other it does not touch anything.
 //
 // It also reads all Xbox controllers, because VISE reads only the first one while the game listens to all: with two connected Patchbay could be deaf to
-// the one in your hands. While there are two or more, each change goes out as patchbay.pads "buttons lt rt lx ly rx ry", the last six in thousandths; when
-// it is one again, "off". See pads().
+// the one in your hands. While there is one, each change goes out as patchbay.pads "buttons lt rt lx ly rx ry real kind", the six in thousandths, real 1 when one of
+// them is not the keyboard playing a controller, kind the one that was used last: 0 Xbox, 1 DualSense, 2 DualShock 4; when there is none, "off".
+// Since 2.9 it reads PlayStation controllers as well, see ps_pads.hpp.
+//
+// And since 2.10 there is a line for Patchbay in the pause menu, for keys and buttons. Scripts can only put a line there that does nothing. It stands by itself
+// and not in the list "VISE Plugins", because that list needs VISE's overlay, which is off with frame generation. patchbay.menu "on" asks for it, "" takes it
+// away. Since 2.12 the page comes up right there, over the open pause menu, though no script runs then: patchbay.list says what there is to change, keys_page.hpp
+// is the page, screen.hpp the window it is drawn in, and patchbay.binds says what was changed. Where that does not work, patchbay.page "open" goes out, and the
+// mod shows a page of its own once the pause menu is closed. See the end of this file.
 
 #include <vise.hpp>
 
@@ -56,10 +63,15 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <vector>
+
+#include "keys_page.hpp"
+#include "ps_pads.hpp"
+#include "screen.hpp"
 
 constexpr int kWays = 33; // the first for the events, the others for what raises the alarm
 extern "C" {
@@ -92,7 +104,7 @@ vise::Host g_host(nullptr);
 vise_handle_t g_tick{}, g_hook{}, g_alarm_hook{}, g_order[8]{};
 bool g_ready = false;
 uint64_t g_base = 0;
-int g_lines = 0;
+std::atomic<int> g_lines{0}; // also from the thread of the page
 std::vector<std::string> g_queue; // lines for the log, a few each turn
 
 void say(const char *form, ...)
@@ -989,9 +1001,15 @@ struct Pad {
 static_assert(sizeof(Pad) == 16);
 using GetPad = DWORD(WINAPI *)(DWORD, Pad *);
 GetPad g_get_pad = nullptr;
+// VISE's own xinput1_4.dll can stand in for a controller with the keyboard, and says which ones are there to be touched. Without that all of them are.
+using IsReal = unsigned char(WINAPI *)(DWORD);
+IsReal g_is_real = nullptr;
 bool g_pad_on[4]{}, g_pad_heard[4]{};
 uint64_t g_pad_again[4]{};
-int g_pad_count = 0;
+int g_pad_count = 0, g_pad_kind = 0;
+uint32_t g_pad_was[4 + ps::Reader::kMost]{};
+bool g_ps_said[ps::Reader::kMost]{};
+ps::Reader g_ps;
 std::string g_pad_said;
 
 // The same middle that does not count, and the same scale, as VISE's vise.input.pad_axis.
@@ -1007,18 +1025,31 @@ int thousandths(int16_t value, int dead) noexcept
 void pads()
 {
     if (g_get_pad == nullptr) {
+        // Without it there may still be PlayStation ones.
         const HMODULE lib = GetModuleHandleW(L"xinput1_4.dll");
-        if (lib == nullptr)
-            return;
-        g_get_pad = reinterpret_cast<GetPad>(reinterpret_cast<void *>(GetProcAddress(lib, "XInputGetState")));
-        if (g_get_pad == nullptr)
-            return;
+        if (lib != nullptr)
+            g_get_pad = reinterpret_cast<GetPad>(reinterpret_cast<void *>(GetProcAddress(lib, "XInputGetState")));
+        if (g_get_pad != nullptr)
+            g_is_real = reinterpret_cast<IsReal>(reinterpret_cast<void *>(GetProcAddress(lib, "vise_xinput_has_physical_pad")));
     }
     const uint64_t now = GetTickCount64();
-    int count = 0, best[6]{};
+    int xbox = 0, others = 0, best[6]{};
     uint32_t buttons = 0;
-    bool asked = false;
-    for (DWORD i = 0; i < 4; ++i) {
+    bool asked = false, real = false;
+    // The strongest of each, and which of them was used last: that one gives the buttons their names.
+    const auto add = [&](int who, int kind, uint32_t down, const int (&at)[6]) {
+        buttons |= down;
+        bool moved = (down & ~g_pad_was[who]) != 0;
+        for (int k = 0; k < 6; ++k) {
+            moved = moved || std::abs(at[k]) > 500;
+            if (std::abs(at[k]) > std::abs(best[k]))
+                best[k] = at[k];
+        }
+        g_pad_was[who] = down;
+        if (moved)
+            g_pad_kind = kind;
+    };
+    for (DWORD i = 0; i < 4 && g_get_pad != nullptr; ++i) {
         // To ask for one that is not there takes long: one a turn, and each every two seconds.
         if (!g_pad_on[i] && (asked || now < g_pad_again[i]))
             continue;
@@ -1027,34 +1058,340 @@ void pads()
         g_pad_on[i] = g_get_pad(i, &pad) == ERROR_SUCCESS;
         if (!g_pad_on[i]) {
             g_pad_again[i] = now + 2000;
+            g_pad_was[i] = 0;
             continue;
         }
-        ++count;
-        buttons |= pad.buttons;
+        ++xbox;
+        real = real || g_is_real == nullptr || g_is_real(i) != 0;
         if (pad.buttons != 0 && !g_pad_heard[i]) {
             g_pad_heard[i] = true;
             say("patchbay-panel: buttons come from controller %lu", i + 1);
         }
-        const int now_at[6] = {pad.lt * 1000 / 255, pad.rt * 1000 / 255, thousandths(pad.lx, 7849), thousandths(pad.ly, 7849), thousandths(pad.rx, 8689), thousandths(pad.ry, 8689)};
-        for (int k = 0; k < 6; ++k)
-            if (std::abs(now_at[k]) > std::abs(best[k]))
-                best[k] = now_at[k];
+        add(static_cast<int>(i), 0, pad.buttons, {pad.lt * 1000 / 255, pad.rt * 1000 / 255, thousandths(pad.lx, 7849), thousandths(pad.ly, 7849), thousandths(pad.rx, 8689), thousandths(pad.ry, 8689)});
     }
-    if (count != g_pad_count) {
-        g_pad_count = count;
-        say("patchbay-panel: %d Xbox controllers connected%s", count, count > 1 ? ", all are read" : "");
+    ps::Reader::Slot slots[ps::Reader::kMost];
+    g_ps.read(slots);
+    for (int i = 0; i < ps::Reader::kMost; ++i) {
+        const ps::Reader::Slot &p = slots[i];
+        // One that has not sent anything yet may be charging, or be held by somebody else.
+        if (!p.on || p.reports == 0) {
+            g_pad_was[4 + i] = 0;
+            g_ps_said[i] = g_ps_said[i] && p.on;
+            continue;
+        }
+        ++others;
+        real = true;
+        if (!g_ps_said[i]) {
+            g_ps_said[i] = true;
+            say("patchbay-panel: %s connected by %s", p.kind == ps::kDualSense ? "DualSense" : "DualShock 4", p.cable ? "cable" : "Bluetooth");
+            if (xbox == 0)
+                g_pad_kind = p.kind;
+        }
+        const ps::State &q = p.state;
+        add(4 + i, p.kind, q.buttons, {q.lt * 1000 / 255, q.rt * 1000 / 255, thousandths(q.lx, 5000), thousandths(q.ly, 5000), thousandths(q.rx, 5000), thousandths(q.ry, 5000)});
+    }
+    if (others == 0)
+        g_pad_kind = 0;
+    const int count = xbox + others;
+    if (xbox != g_pad_count) {
+        g_pad_count = xbox;
+        say("patchbay-panel: %d Xbox controllers connected%s", xbox, xbox > 1 ? ", all are read" : "");
     }
     char text[96] = "\"off\"";
-    if (count > 1)
-        std::snprintf(text, sizeof(text), "\"%u %d %d %d %d %d %d\"", buttons, best[0], best[1], best[2], best[3], best[4], best[5]);
-    if (g_pad_said == text || (g_pad_said.empty() && count < 2))
+    if (count > 0)
+        std::snprintf(text, sizeof(text), "\"%u %d %d %d %d %d %d %d %d\"", buttons, best[0], best[1], best[2], best[3], best[4], best[5], real ? 1 : 0, g_pad_kind);
+    if (g_pad_said == text || (g_pad_said.empty() && count < 1))
         return;
     g_pad_said = text;
     g_host.emit_event("patchbay.pads", text, VISE_EVENT_EMIT_DEFERRED);
 }
 
+// ---- the line in the pause menu, and its page ----
+
+vise_handle_t g_entry{}, g_menu_order{}, g_list_order{};
+std::mutex g_page_lock; // for the next two
+keys::Page g_page;
+bool g_listed = false; // the mod has said what there is to change
+// Shut, open, or just left: then the pause menu still gets nothing, because the press that closed the page would close it as well.
+enum Stage { kShut, kOpen, kLeft };
+std::atomic<int> g_stage{kShut};
+std::atomic<uint64_t> g_accepted_at{0};
+std::atomic<uint32_t> g_ticks{0};
+std::thread g_page_thread;
+bool g_test = false; // no real keyboard, mouse and focus then
+
+// The game's window: the one the player has just picked the line in.
+HWND game_window()
+{
+    const auto ours = [](HWND w) {
+        DWORD owner = 0;
+        return w != nullptr && GetWindowThreadProcessId(w, &owner) != 0 && owner == GetCurrentProcessId();
+    };
+    const HWND front = GetForegroundWindow();
+    if (ours(front))
+        return front;
+    for (HWND w = nullptr; (w = FindWindowExW(nullptr, w, L"sgaWindowClass", nullptr)) != nullptr;)
+        if (ours(w))
+            return w;
+    return nullptr;
+}
+
+// Everything that is held now. On the page's own thread, so it keeps its own memory of empty places.
+keys::Input held_now(HWND game, const RECT &at, bool &ps)
+{
+    static bool on[4]{};
+    static uint64_t again[4]{};
+    keys::Input in;
+    const uint64_t now = GetTickCount64();
+    const auto push = [&](int x, int y) { in.stick |= (y > 18000 ? 1u : 0u) | (y < -18000 ? 2u : 0u) | (x < -18000 ? 4u : 0u) | (x > 18000 ? 8u : 0u); };
+    bool asked = false;
+    for (DWORD i = 0; i < 4 && g_get_pad != nullptr; ++i) {
+        if (!on[i] && (asked || now < again[i]))
+            continue;
+        asked = asked || !on[i];
+        Pad pad{};
+        on[i] = g_get_pad(i, &pad) == ERROR_SUCCESS;
+        if (!on[i]) {
+            again[i] = now + 2000;
+            continue;
+        }
+        in.pad |= pad.buttons;
+        push(pad.lx, pad.ly);
+        if (pad.buttons != 0)
+            ps = false;
+    }
+    ps::Reader::Slot slots[ps::Reader::kMost];
+    g_ps.read(slots);
+    for (const auto &p : slots)
+        if (p.on && p.reports != 0) {
+            in.pad |= p.state.buttons;
+            push(p.state.lx, p.state.ly);
+            if (p.state.buttons != 0) // Steam may pass it on as an Xbox one at the same time
+                ps = true;
+        }
+    in.ps = ps;
+    if (g_test || GetForegroundWindow() != game)
+        return in;
+    for (int vk = 1; vk < 255; ++vk)
+        in.keys[static_cast<size_t>(vk)] = (vk < 0xC3 || vk > 0xDA) && (GetAsyncKeyState(vk) & 0x8000) != 0;
+    CURSORINFO mouse{};
+    mouse.cbSize = sizeof(mouse);
+    if (GetCursorInfo(&mouse) && mouse.ptScreenPos.x >= at.left && mouse.ptScreenPos.x < at.right && mouse.ptScreenPos.y >= at.top && mouse.ptScreenPos.y < at.bottom) {
+        const float k = 1080.f / static_cast<float>(at.bottom - at.top);
+        in.x = static_cast<float>(mouse.ptScreenPos.x - at.left) * k;
+        in.y = static_cast<float>(mouse.ptScreenPos.y - at.top) * k;
+        in.pointer = (mouse.flags & CURSOR_SHOWING) == 0;
+    }
+    return in;
+}
+
+// The page, from the moment the line is picked until the pause menu has its presses back.
+void run_page(HWND game, vise_handle_t entry, bool ps)
+{
+    (void)SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    screen::Painter painter;
+    screen::Window window;
+    const uint64_t opened = GetTickCount64();
+    uint64_t touched = opened, unheard = 0, part_at = opened;
+    uint32_t part = g_ticks.load();
+    bool still = false, first = true, seen = false; // whether scripts stand still while the menu is open
+    std::string drawn;
+    RECT was{};
+    const char *why = nullptr, *left = "closed";
+    if (!window.make())
+        why = "Windows gives no window for it";
+    while (why == nullptr && g_stage.load() == kOpen) {
+        screen::Window::turn();
+        const uint64_t now = GetTickCount64();
+        RECT at{};
+        POINT corner{};
+        if (!IsWindow(game)) {
+            left = "the game's window is gone";
+            break;
+        }
+        const bool there = !IsIconic(game) && GetClientRect(game, &at) && ClientToScreen(game, &corner) && at.right >= 320 && at.bottom >= 180;
+        OffsetRect(&at, corner.x, corner.y);
+        const keys::Input in = held_now(game, at, ps);
+        if (in.pad != 0 || in.stick != 0 || std::find(in.keys.begin(), in.keys.end(), true) != in.keys.end())
+            touched = now;
+        // Scripts stand still while the game is paused. If they run again, the pause menu has gone some other way.
+        if (now - part_at >= 400) {
+            const uint32_t ticks = g_ticks.load();
+            const bool runs = ticks - part >= 3;
+            if (first)
+                still = !runs;
+            else if (still && runs) {
+                left = "the game goes on";
+                break;
+            }
+            first = false;
+            part = ticks;
+            part_at = now;
+            (void)g_host.set_pause_page_active(entry, true); // it forgets this when it is built anew
+        }
+        keys::Page::Result what = keys::Page::kNothing;
+        std::string saved, look;
+        {
+            const std::lock_guard<std::mutex> hold(g_page_lock);
+            what = g_page.step(in, now);
+            // The menu heard somebody accept, and here nothing was touched: only the game hears that controller.
+            const uint64_t accepted = g_accepted_at.load();
+            if (unheard == 0 && accepted > opened + 500 && now > accepted + 200 && touched + 600 < accepted) {
+                unheard = now;
+                g_page.note("Only the game hears this controller. Close the pause menu and the page comes up.");
+            }
+            if (what == keys::Page::kChanged)
+                saved = g_page.saved();
+            look = g_page.look();
+        }
+        if (!saved.empty())
+            g_host.emit_event("patchbay.binds", "\"" + saved + "\"", VISE_EVENT_EMIT_DEFERRED);
+        if (what == keys::Page::kClose)
+            break;
+        if (unheard != 0 && now > unheard + 5000) {
+            why = "only the game hears this controller";
+            break;
+        }
+        if (!there || (!g_test && GetForegroundWindow() != game)) {
+            window.hide(); // it must not lie on top of other programs
+            drawn.clear();
+        } else if (look != drawn || !EqualRect(&at, &was)) {
+            const std::lock_guard<std::mutex> hold(g_page_lock);
+            if (!painter.size(at.right - at.left, at.bottom - at.top) || !painter.draw(g_page) || !window.show(painter, {at.left, at.top})) {
+                why = "it cannot be drawn";
+                break;
+            }
+            if (!seen)
+                say("patchbay-panel: the page is on the screen, %ld x %ld, after %llu ms", at.right - at.left, at.bottom - at.top, static_cast<unsigned long long>(GetTickCount64() - opened));
+            seen = true;
+            drawn = look;
+            was = at;
+        }
+        Sleep(8);
+    }
+    window.hide();
+    if (why != nullptr) {
+        say("patchbay-panel: the page in the pause menu: %s; it comes up when the menu is closed", why);
+        g_host.emit_event("patchbay.page", "\"open\"", VISE_EVENT_EMIT_DEFERRED);
+    } else {
+        say("patchbay-panel: the page in the pause menu: %s", left);
+    }
+    // What closed it has to be let go before the menu hears anything again.
+    int was_open = kOpen;
+    if (g_stage.compare_exchange_strong(was_open, kLeft)) {
+        const uint64_t from = GetTickCount64();
+        uint64_t held = from;
+        for (uint64_t now = from; now < held + 220 && now < from + 3000 && g_stage.load() == kLeft; now = GetTickCount64()) {
+            const keys::Input in = held_now(game, was, ps);
+            if (in.pad != 0 || std::find(in.keys.begin(), in.keys.end(), true) != in.keys.end())
+                held = now;
+            Sleep(8);
+        }
+    }
+    (void)g_host.set_pause_page_active(entry, false);
+    const std::lock_guard<std::mutex> hold(g_page_lock);
+    g_page.close();
+    g_stage.store(kShut);
+}
+
+// Opens the page over the pause menu. Everything on the way that may fail ends in false, and then the mod's own page has to do.
+bool open_page()
+{
+    {
+        const std::lock_guard<std::mutex> hold(g_page_lock);
+        if (!g_listed)
+            return false;
+        g_page.open();
+    }
+    const HWND game = game_window();
+    if (game == nullptr) {
+        say("patchbay-panel: the page in the pause menu: the game's window was not found");
+        return false;
+    }
+    if (const auto st = g_host.set_pause_page_active(g_entry, true); st != VISE_OK) {
+        say("patchbay-panel: the pause menu does not hand over its presses (%d)", static_cast<int>(st));
+        return false;
+    }
+    g_accepted_at.store(0);
+    g_stage.store(kOpen);
+    try {
+        g_page_thread = std::thread(&run_page, game, g_entry, g_pad_kind != 0);
+    } catch (...) {
+        g_stage.store(kShut);
+        (void)g_host.set_pause_page_active(g_entry, false);
+        return false;
+    }
+    return true;
+}
+
+int32_t VISE_CALL on_picked(void *, vise_handle_t)
+{
+    if (g_stage.load() != kShut)
+        return 1;
+    if (g_page_thread.joinable())
+        g_page_thread.join(); // it is at its end
+    if (!open_page())
+        g_host.emit_event("patchbay.page", "\"open\"", VISE_EVENT_EMIT_DEFERRED);
+    return 1;
+}
+
+// While the page is there the pause menu gets none of the presses.
+int32_t VISE_CALL on_menu_press(void *, vise_handle_t, const vise_pause_command_v1 *command)
+{
+    if (g_stage.load() == kShut)
+        return 0;
+    if (command != nullptr && command->kind == VISE_PAUSE_CMD_ACCEPT)
+        g_accepted_at.store(GetTickCount64());
+    return 1;
+}
+
+void VISE_CALL on_list(void *, vise_str_view_t, vise_str_view_t payload)
+{
+    std::string_view text(payload.data == nullptr ? "" : payload.data, payload.data == nullptr ? 0 : payload.len);
+    if (text.size() >= 2 && text.front() == '"' && text.back() == '"')
+        text = text.substr(1, text.size() - 2);
+    if (g_stage.load() != kShut)
+        return; // what is on the page is newer
+    const std::lock_guard<std::mutex> hold(g_page_lock);
+    g_listed = !text.empty() && g_page.load(text);
+    if (!g_listed)
+        say("patchbay-panel: the list of keys makes no sense, so there is no page over the pause menu");
+}
+
+void leave_menu() noexcept
+{
+    g_stage.store(kShut);
+    if (g_page_thread.joinable())
+        g_page_thread.join();
+    if (vise_handle_valid(g_entry))
+        (void)g_host.unregister_pause_entry(g_entry);
+    g_entry = {};
+}
+
+void VISE_CALL on_menu(void *, vise_str_view_t, vise_str_view_t payload)
+{
+    if (payload.data == nullptr || std::string_view(payload.data, payload.len) != "\"on\"")
+        return leave_menu();
+    if (vise_handle_valid(g_entry))
+        return;
+    vise_pause_entry_desc_v1 desc{};
+    desc.size = sizeof(desc);
+    desc.flags = VISE_PAUSE_ENTRY_FLAG_TOP_LEVEL;
+    desc.label = vise::view("Patchbay");
+    desc.on_select = &on_picked;
+    desc.on_command = &on_menu_press;
+    const auto st = g_host.has_pause_menu() ? g_host.register_pause_entry(&desc, &g_entry) : VISE_ERR_NOT_SUPPORTED;
+    if (st != VISE_OK)
+        g_entry = {};
+    if (st == VISE_OK)
+        say("patchbay-panel: Patchbay is in the pause menu, for keys and buttons");
+    else
+        say("patchbay-panel: the pause menu does not take a line for Patchbay (%d). Keys and buttons can be changed in the app, SETTINGS, Controls", static_cast<int>(st));
+}
+
 void VISE_CALL on_tick(void *, double)
 {
+    ++g_ticks;
     pads();
     take_over();
     for (size_t i = 0; i < g_queue.size() && i < 30; ++i)
@@ -1075,6 +1412,13 @@ void VISE_CALL on_tick(void *, double)
 
 void stop() noexcept
 {
+    leave_menu();
+    if (vise_handle_valid(g_menu_order))
+        g_host.unsubscribe_event(g_menu_order);
+    if (vise_handle_valid(g_list_order))
+        g_host.unsubscribe_event(g_list_order);
+    g_menu_order = g_list_order = {};
+    g_ps.stop();
     for (auto &order : g_order) {
         if (vise_handle_valid(order))
             g_host.unsubscribe_event(order);
@@ -1155,7 +1499,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info)
     const vise::Host api(host);
     if (const auto st = api.check(); st != VISE_OK)
         return st;
-    if (const auto st = vise::fill_info(info, "patchbay-panel", "2.7.0", "Patchbay"); st != VISE_OK)
+    if (const auto st = vise::fill_info(info, "patchbay-panel", "2.12.0", "Patchbay"); st != VISE_OK)
         return st;
     g_host = api;
     vise_target_image_info_v1 image{};
@@ -1193,7 +1537,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info)
         }
         if (!there)
             api.log(VISE_LOG_WARN, "patchbay-panel: the alarm call is not where it should be, so it is not swallowed");
-        api.log(VISE_LOG_INFO, g_ready ? "patchbay-panel: 2.7 ready" : "patchbay-panel: 2.7 cannot sit in front of the game's function");
+        api.log(VISE_LOG_INFO, g_ready ? "patchbay-panel: 2.12 ready" : "patchbay-panel: 2.12 cannot sit in front of the game's function");
     }
     const struct {
         const char *name;
@@ -1210,6 +1554,15 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info)
         stop();
         return st;
     }
+    // Not needed for the rest.
+    if (api.subscribe_event("patchbay.menu", &on_menu, nullptr, &g_menu_order) != VISE_OK)
+        g_menu_order = {};
+    if (api.subscribe_event("patchbay.list", &on_list, nullptr, &g_list_order) != VISE_OK)
+        g_list_order = {};
+    // The test does without, as it must not depend on what is plugged into the PC.
+    g_test = GetEnvironmentVariableW(L"PATCHBAY_NO_PS", nullptr, 0) != 0;
+    if (!g_test)
+        g_ps.start();
     return VISE_OK;
 }
 

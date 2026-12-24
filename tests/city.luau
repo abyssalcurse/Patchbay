@@ -216,7 +216,7 @@ local function city(seed)
             notice = function(_, _, t) assert(type(t) == "string") return 1 end, generation = function() return 1 end,
             game_atlas = function() return nil, "building" end, texture_set = function() return false end, texture_set_release = function() return true end,
             picture_load = function() if g.no_atlas then return false, "unavailable" end return "0x00000000000000BB" end, picture_release = function() return true end,
-            picture_rgba = function(_, w, h, px) assert(buffer.len(px) == w * h * 4, "icon size") g.icon = px return "0x00000000000000CC" end,
+            picture_rgba = function(name, w, h, px) assert(buffer.len(px) == w * h * 4, "icon size") if name == "patchbay_tile" then g.icon = px end return "0x00000000000000CC" end,
             phone = { is_open = function() return g.phone end, screen_rect = function() return 0.775, 0.445, 0.175, 0.485 end,
                 overlay_set = function() return true end, app_remove = function() g.tile = nil return true end,
                 app_add = function(_, label) if not g.phone then return false, "unavailable" end g.tile = label return 7 end,
@@ -227,7 +227,7 @@ local function city(seed)
     }
     for _, api in vise do if type(api) == "table" then table.freeze(api) end end
     table.freeze(vise)
-    local font, draw, nav, npc
+    local font, draw, nav, npc, look, parts
     local function req(name)
         if name == "ui_kit_font" then font = font or load_font() return font end
         if name == "world_nav" then nav = nav or load_nav(vise, req) return nav end
@@ -239,6 +239,10 @@ local function city(seed)
         if name == "patchbay_atms" then return load_atms(vise) end
         if name == "patchbay_kite" then return load_kite(vise) end
         if name == "patchbay_people" then return load_people(vise) end
+        if name == "patchbay_app" then return load_app(vise) end
+        if name == "patchbay_keys" then g.keys = load_keys(vise, req) return g.keys end
+        if name == "ui_kit_look" then look = look or load_look(vise, req) return look end
+        if name == "ui_kit_parts" then parts = parts or load_parts(vise, req) return parts end
         if name == "patchbay_screen" then return load_glow(vise) end
         if name == "patchbay_pads" then return load_pads(vise) end
         if name == "patchbay_jammer" then return load_jammer(vise, req) end
@@ -431,6 +435,25 @@ test("VISE's own library draws the corners, app and puzzle in the game frame", f
     for _, p in g.sprites do assert(p[7] == 0 and p[3] >= 0 and p[3] <= 1 and p[4] >= 0 and p[4] <= 1, "a piece is off the phone") end
     for _ = 1, 5 do g.press("P") g.tick(1) assert(#g.sprites > 60 and #g.sprites < 330, "app pieces: " .. #g.sprites) end
     g.press("BACKSPACE") g.phone = false deck(g, 2, 1) g.tick(1) assert(#g.sprites > 60 and #g.sprites < 330, "puzzle pieces: " .. #g.sprites) assert(g.errors() == nil, g.errors())
+end)
+test("the page for keys and buttons in the look of the game: over the whole screen, every line, time nearly stands still, and all is put back", function()
+    for _, by in { "keys", "pad" } do
+        local g = city(1) g.tick(60) assert(g.heard["patchbay.page"], "nobody listens to the pause menu") g.heard["patchbay.page"]("open") g.tick(8)
+        assert(g.keys.page and g.keys.full, "no page") assert(g.calls_to("SET_TIME_SCALE", 1, 0.05) == 1, "time goes on")
+        local function press(key, button) if by == "keys" then g.press(key) else g.pad = { [button] = true } g.tick() g.pad = {} g.tick() end end
+        if by == "pad" then press("RIGHT", "DPAD_RIGHT") press("LEFT", "LB") assert(g.keys.page.column == 1, "LB does not change the side") press("RIGHT", "RB") assert(g.keys.page.column == 2, "RB does not") end
+        local most, whole = 0, 0
+        for k = 1, 24 do
+            press("DOWN", "DPAD_DOWN") most = math.max(most, #g.sprites)
+            for _, p in g.sprites do if p[5] > 0.99 and p[6] > 0.99 then whole += 1 end assert(p[3] + p[5] / 2 > -0.02 and p[3] - p[5] / 2 < 1.02 and p[4] + p[6] / 2 > -0.02 and p[4] - p[6] / 2 < 1.02, "a piece is off the screen") end
+        end
+        assert(whole >= 24, "it does not cover the screen") assert(most > 120 and most < 345, by .. ": pieces " .. most) print("      pieces of the page, " .. by .. ": " .. most)
+        assert(g.keys.page.row == 2, "round and round: " .. g.keys.page.row)
+        press("ENTER", "A") for _ = 1, 3 do g.tick() end assert(g.keys.page.waits and #g.sprites < 345, "it does not ask") if by == "pad" then g.pad = { X = true } g.tick() g.pad = {} g.tick() end
+        for _ = 1, 170 do g.tick() end assert(not g.keys.page.waits, "it waits for ever")
+        press("BACKSPACE", "B") g.tick(3) assert(g.keys.page == nil and not g.S.deck and #g.sprites == 0, "it does not close") assert(g.calls_to("SET_TIME_SCALE", 1, 1) == 1, "time stays slow") assert(g.errors() == nil, g.errors())
+        g.heard["patchbay.page"]("open") g.tick(8) assert(g.keys.page and g.calls_to("SET_TIME_SCALE", 1, 0.05) == 2, "a second time") g.unload_cb("reload") assert(g.calls_to("SET_TIME_SCALE", 1, 1) == 2, "time stays slow after unloading")
+    end
 end)
 test("animals are skipped, cars found", function()
     local g = city(1) local dog = g.add("ped", 0, 9) g.ents[dog].animal = true local car = g.add("car", 1, 15) g.down.Z = true g.tick(8)

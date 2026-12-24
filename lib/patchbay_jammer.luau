@@ -245,13 +245,16 @@ Jammer.hint = function(ctl, mode, riding, hangs)
 		if hangs then return "D-pad pick  " .. A .. " run  " .. B .. " close  " .. ctl.name("X") .. " jammer" end
 		return "D-pad pick   " .. A .. " run   " .. B .. " close"
 	end
-	if mode == "kite" then return "KITE   WASD fly   Y N height   IJKL look   C jammer   Backspace leave it there   U pack up   V picture" end
-	if mode == "drive" and riding then return "RIDING ALONG   W take over   Backspace leave" end
-	if mode == "drive" then return "REMOTE DRIVE   WASD drive   Backspace let go" end
-	if mode == "watch" then return "LIVE VIEW   IJKL look   Backspace leave" end
-	if mode == "cctv" then return "IJKL look   W S zoom   Enter jump   Z scan   Backspace leave" end
-	if hangs then return "Arrows + Enter   T next   C jammer" end
-	return "Arrows + Enter or number   T next"
+	local say, move, look, leave = ctl.say, ctl.four("fwd", "left", "back", "right"), ctl.four("look_up", "look_left", "look_down", "look_right"), ctl.say("leave") .. " leave"
+	if mode == "kite" then
+		return "KITE   " .. move .. " fly   " .. say("up") .. " " .. say("down") .. " height   " .. look .. " look   " .. say("jam") .. " jammer   " .. leave .. " it there   " .. say("kite") .. " pack up   " .. say("picture") .. " picture"
+	end
+	if mode == "drive" and riding then return "RIDING ALONG   " .. say("fwd") .. " take over   " .. leave end
+	if mode == "drive" then return "REMOTE DRIVE   " .. move .. " drive   " .. say("leave") .. " let go" end
+	if mode == "watch" then return "LIVE VIEW   " .. look .. " look   " .. leave end
+	if mode == "cctv" then return look .. " look   " .. say("fwd") .. " " .. say("back") .. " zoom   " .. say("run") .. " jump   " .. say("scan") .. " scan   " .. leave end
+	if hangs then return "Arrows + " .. say("run") .. "   " .. say("next_target") .. " next   " .. say("jam") .. " jammer" end
+	return "Arrows + " .. say("run") .. " or number   " .. say("next_target") .. " next"
 end
 
 return Jammer

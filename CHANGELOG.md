@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.69.0
+- **Change keys and controller buttons right in the pause menu:** pick Patchbay there, and the page opens in the look of the game's own settings, for keyboard and controller. It is in the app too, under SETTINGS, Controls. A key that is taken changes places with the old one, and all hints on the screen follow. `LB` + d-pad left always opens the scanner.
+- One more file in `scripts\lib`, `patchbay_keys.luau`, and a new plugin, `patchbay-panel.asi` 2.12: copy both folders when you update.
+
+### PS5 and PS4 controllers (0.67.0)
+- **PS5 and PS4 controllers:** DualSense, DualSense Edge and DualShock 4 work by cable and Bluetooth, sticks and triggers included, whatever the launcher does with them. The screen shows Cross, Circle, Square and Triangle as signs, and L1 to R3 by name.
+- With an Xbox and a PlayStation controller connected both work, and the names follow the one you use.
+
+### Controllers (0.66.1)
+- **Controllers that did nothing in Patchbay, although the game followed them, work now:** those that only the game hears, as some launchers do with PlayStation ones; an Xbox controller while a PlayStation one is connected too; and any controller while a key or mouse button is held, or while Steam Input sends keys along with the buttons.
+- `vise.log` says how your controller is heard, and what to try if part of it is not.
+- PlayStation controllers that reach the game that way get their own button names.
+- Update the `plugins` folder too: `patchbay-panel.asi` is new.
+
+### The new app (0.66.0)
+- **The app is new.** NEARBY has a live radar of the cars and people around you, police and guards in red. Left and right pick a hack, up and down set how far it reaches, and a smaller circle costs less power.
+- Hacks from the app spread out from you like a wave: the nearest car is hit first, the furthest a second later. You see it on the radar and in the street.
+- TOOLS are tiles that show how things stand, SETTINGS are switches. Icons, sounds, and a button that says what a press does, or why it does nothing.
+- In the app the d-pad no longer changes the page: that is `LB` / `RB`, or `O` / `P` on the keyboard.
+- More than a hundred new first and last names, most of them common in Florida, and many new jobs and habits.
+- There is one more file in `scripts\lib`, `patchbay_app.luau`: copy the whole folder when you update.
+
 ## 0.65.3
 - A car without a driver of its own no longer swings back and forth in a dip of the road after Accelerate, Swerve or Take the wheel. It comes to rest and stays there.
 - A car that cannot get going, because something is in front of it, is left alone after a few seconds.

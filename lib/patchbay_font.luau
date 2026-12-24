@@ -2,7 +2,8 @@
 --
 -- The letters are dots, 5 wide and 7 high with an eighth row for tails, one byte a column with the lowest bit on
 -- top: the plain ASCII set that displays have used for decades. They are painted into a picture once, a few rows a tick.
-local FONT = { key = nil, name = "patchbay_font", row = 0, fails = 0, COLS = 16, W = 32, H = 40, DOT = 4 }
+local FONT = { key = nil, name = "patchbay_font", row = 0, fails = 0, COLS = 16, ROWS = 7, W = 32, H = 40, DOT = 4,
+	LAST = 130, SIGNS = { Cross = 127, Circle = 128, Square = 129, Triangle = 130 } } -- after the plain ones, the four signs on a PlayStation controller
 FONT.bits = "0000000000" .. "00005F0000" .. "0007000700" .. "147F147F14" .. "242A7F2A12" .. "2313086462" .. "3649562050" .. "0000070000"
 	.. "001C224100" .. "0041221C00" .. "2A1C7F1C2A" .. "08083E0808" .. "0080600000" .. "0808080808" .. "0060600000" .. "2010080402"
 	.. "3E5149453E" .. "00427F4000" .. "4261514946" .. "2141454B31" .. "1814127F10" .. "2745454539" .. "3C4A494930" .. "0171090503"
@@ -15,6 +16,7 @@ FONT.bits = "0000000000" .. "00005F0000" .. "0007000700" .. "147F147F14" .. "242
 	.. "7F08040478" .. "00447D4000" .. "4080847D00" .. "7F10284400" .. "00417F4000" .. "7C04180478" .. "7C08040478" .. "3844444438"
 	.. "FC24242418" .. "18242428FC" .. "7C08040408" .. "4854545420" .. "043F444020" .. "3C4040207C" .. "1C2040201C" .. "3C4030403C"
 	.. "4428102844" .. "1CA0A0A07C" .. "4464544C44" .. "0008364100" .. "00007F0000" .. "0041360800" .. "1008081008"
+	.. "2214081422" .. "1C2222221C" .. "3E2222223E" .. "302C222C30"
 
 -- Whether the dot of a letter is lit. The font's picture has room of one dot around every letter.
 FONT.lit = function(glyph, column, line)
@@ -28,7 +30,7 @@ end
 -- Called every tick until the picture is there. clock: in seconds. log: takes a line of text.
 FONT.make = function(clock, log)
 	if FONT.key ~= nil or FONT.fails >= 3 or type(vise.gameui) ~= "table" or type(vise.gameui.picture_rgba) ~= "function" then return end
-	local wide, high = FONT.COLS * FONT.W, 6 * FONT.H
+	local wide, high = FONT.COLS * FONT.W, FONT.ROWS * FONT.H
 	local pixels = FONT.pixels or buffer.create(wide * high * 4)
 	FONT.pixels = pixels
 	if FONT.row < high then
@@ -40,7 +42,7 @@ FONT.make = function(clock, log)
 			for dot = 0, wide / FONT.DOT - 1 do
 				local glyph = first + math.floor(dot / 8)
 				local ink = 0x00FFFFFF
-				if glyph < 95 and FONT.lit(glyph, dot % 8 - 1, line) then ink = 0xFFFFFFFF end
+				if glyph <= FONT.LAST - 32 and FONT.lit(glyph, dot % 8 - 1, line) then ink = 0xFFFFFFFF end
 				for y = FONT.row, FONT.row + FONT.DOT - 1 do
 					for x = dot * FONT.DOT, dot * FONT.DOT + FONT.DOT - 1 do buffer.writeu32(pixels, (y * wide + x) * 4, ink) end
 				end

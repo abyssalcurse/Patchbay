@@ -3,14 +3,14 @@
 **Hack the city.** A hacking mod for GTA VI story mode, by **@abyssalcurse**.
 
 Point your phone at a car, a passer-by, a camera, an alarm panel, a safe or a cash machine, and take it over. Everything works on the keyboard and on a
-controller, Xbox and PlayStation.
+controller: Xbox, PS5 (DualSense) and PS4 (DualShock 4), by cable or Bluetooth.
 
 ![Siphoning somebody's bank account on the street](images/game_people.jpg)
 
 <table>
 <tr><td width="50%"><img src="images/game_car.jpg" alt="Taking over a car"></td><td width="50%"><img src="images/game_camera.jpg" alt="Looking through the security camera of a bank"></td></tr>
 <tr><td width="50%"><img src="images/game_kite.jpg" alt="Flying the Kite over a street"></td><td width="50%"><img src="images/game_atm.jpg" alt="Emptying a cash machine"></td></tr>
-<tr><td width="50%"><img src="images/game_alarm.jpg" alt="Switching off the alarm of a pawn shop"></td><td width="50%"><img src="images/game_phone.jpg" alt="The app on the in-game phone"></td></tr>
+<tr><td width="50%"><img src="images/game_alarm.jpg" alt="Switching off the alarm of a pawn shop"></td><td width="50%"><img src="images/app.png" alt="The app on the phone: the radar, a hack spreading out, tools and settings"></td></tr>
 </table>
 
 ## What you can hack
@@ -23,7 +23,7 @@ controller, Xbox and PlayStation.
 | **Shops** | Switch a shop's alarm and cameras off from the street, through the wall. Crack the code of its safe |
 | **Cash machines** | Make them spit out their cash, and grab it before passers-by do |
 | **The Kite** | Your own drone. Fly it, hack from the air, leave it hanging over a street. Its cell jammer keeps everyone around it from calling the police |
-| **The app** | An app on your in-game phone that hacks everything in a circle around you, loses the police or blacks out the skyline |
+| **The app** | An app on your in-game phone with a live radar. Set how far a hack reaches, send it out, and watch it spread through the street. It also loses the police and blacks out the skyline |
 
 Big hacks have a lock in front of them: five minigames, from turning wires to listening for the right digit of a safe. Beat the mark on the clock and the hack
 is free. Hacking costs power, which comes back by itself, and leaves a trace: let it fill up and the police know where you are. You can switch that off.
@@ -60,7 +60,7 @@ is free. Hacking costs power, which comes back by itself, and leaves a trace: le
        |-- patchbay.luau
        |-- patchbay_sounds                        (a folder with sounds)
        `-- lib
-           `-- patchbay_atms.luau, patchbay_cams.luau, ...   (10 files that begin with patchbay_)
+           `-- patchbay_app.luau, patchbay_atms.luau, ...   (12 files that begin with patchbay_)
    ```
 7. **Start the game** and load your story.
 
@@ -82,10 +82,12 @@ patchbay: VERSION loaded; ...
 |---|---|
 | No line with `patchbay` in `vise.log` | The files are in the wrong place, mostly one folder too deep. Compare with the picture in step 6 |
 | `vise.log` is missing, or has an old date | VISE itself does not start. Have a look at its page first |
-| `no cameras`, `no safes`, `no cash machines`, or "No Kite: copy the whole lib folder" | Files are missing or old. Copy the whole `scripts` folder again |
+| `no app`, `no cameras`, `no safes`, `no cash machines`, or a message "copy the whole lib folder" | Files are missing or old. Copy the whole `scripts` folder again |
 | "Needs the new patchbay-panel.asi" when you disarm an alarm | The plugin is missing or old. Some virus scanners take `.asi` files away: look into its quarantine, then copy `plugins` again |
 | `this is not the game build 1.0.2.1` | Your game is another version. All but shops' alarms may still work |
-| The scanner does not open | Put your phone away first. On a controller `LB` + d-pad left always works, whatever is set |
+| There is no Patchbay in the pause menu | It comes a few seconds after loading. If it stays away, the plugin is missing or older than 2.12: copy the `plugins` folder again. The same page is in the app: SETTINGS, Controls |
+| The scanner does not open | Put your phone away first. On a controller `LB` + d-pad left always works (`L1` on PlayStation), whatever is set |
+| The controller does nothing in Patchbay, but works in the game | Update both the `scripts` and the `plugins` folder, as controllers that earlier versions missed are found since 0.67. Then look for lines with `controller:` in `vise.log`: they say how yours is heard. If it says `only the game hears it`, buttons work but sticks do not: write `game_input_fallback = on` below `[vise]` in `vise.ini`. If it says the buttons `count as keys`, switch off Steam Input for the game or its launcher |
 | You have a lot of scripts, and Patchbay is not loaded | VISE runs only so many at once. In `vise.ini`, under `[luau]`, raise `max_scripts` |
 | The game went down | Copy `vise.log` somewhere **before** you start again, as it is written anew each time, and send it with your report. Patchbay leaves out what it was just trying, so the next start should be fine |
 
@@ -102,7 +104,7 @@ Close the game and delete these, and only these:
 
 - `plugins\patchbay-panel.asi`
 - `scripts\patchbay.luau` and the folder `scripts\patchbay_sounds`
-- in `scripts\lib`, the 10 files that begin with `patchbay_`. Leave the others: they belong to VISE and other mods
+- in `scripts\lib`, the 12 files that begin with `patchbay_`. Leave the others: they belong to VISE and other mods
 - your settings, if you like: `scripts\.data\patchbay.json`
 
 ## Controls
@@ -113,13 +115,17 @@ Close the game and delete these, and only these:
 | Pick a hack, run it | D-pad up / down, `A` | Arrows and `Enter`, or `1` - `9` |
 | Next target | D-pad right / left | `T`, or arrows right / left |
 | The app | The Patchbay tile on the phone | The tile, or `B` with the phone out |
+| In the app | D-pad picks, `A` runs, `LB` / `RB` change the page. On the radar, up / down sets how far a hack reaches | Arrows, `Enter`, `O` / `P` |
 | Launch the Kite, or go back to it | `Y` in the scanner | `U` |
 | Fly it | Sticks, `LT` / `RT` down and up | `WASD`, `IJKL`, `Y` / `N` |
 | Its jammer | `A`; `X` in the scanner while it hangs | `C` |
 | Leave it hanging, pack it up | `B`, `Y` | `Backspace`, `U` |
 | Remote drive | `RT`, `LT`, left stick; `B` lets go | `WASD`, `Backspace` |
 
-What the buttons do right now is always on the screen. PlayStation buttons are shown by their own names. In the app under SETTINGS you can change how the scanner
+What the buttons do right now is always on the screen. On a PS5 or PS4 controller `L1` is `LB`, `R1` is `RB`, Cross is `A`, Circle is `B`, Square is `X` and Triangle is `Y`; the mod shows them by
+their own names and signs.
+
+**Change any key or button:** pick **Patchbay** in the pause menu, which opens a page like the game's own settings right there, or **Controls** in the app under SETTINGS. `Enter` or `A` on a line asks for a new one, `R` or `X` resets it. `LB` + d-pad left always opens the scanner, so you cannot lock yourself out. In the app under SETTINGS you can also change how the scanner
 opens, switch off the police trace, and more.
 
 ## Good to know

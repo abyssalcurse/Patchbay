@@ -679,7 +679,6 @@ end
 -- What the buttons do: pad, whether it is a controller, and what its two buttons are called.
 Locks.help = function(p, pad, a, b)
 	local move, act = p.kind ~= "timing", p.kind == "route" and " turn" or p.kind == "timing" and " stop" or p.kind == "crack" and " try" or nil
-	if not pad then a, b = "Enter", "P" end
 	return (move and (pad and "D-pad, " or "Arrows, ") or "") .. (act ~= nil and a .. act .. ", " or "") .. b .. " quit"
 end
 

@@ -3,19 +3,28 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include "ps_pads.hpp"
+#include "screen.hpp"
+#undef small // of Windows
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <map>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
 
 static std::vector<std::string> g_log, g_events;
+static std::recursive_mutex g_lock; // the page in the pause menu has a thread of its own
+using Hold = std::lock_guard<std::recursive_mutex>;
 static std::map<uint64_t, void *> g_hooks;
 static std::map<uint32_t, std::pair<std::string, vise_event_fn>> g_subs;
 static vise_tick_fn g_tick = nullptr;
 static uint64_t g_base = 0;
+static bool g_menus = false; // whether this VISE has a pause menu for others
 static uint32_t g_stamp = 0x6AF783D4u, g_next = 0;
 static int g_bad = 0, g_undone = 0, g_ran = 0;
 static bool g_same = true;
@@ -32,10 +41,10 @@ static uint64_t game(uint64_t a, double b, uint64_t c, uint64_t d, uint64_t e, u
 struct Call { uint64_t *args; uint64_t *result; int32_t gate; int32_t pad; };
 static int g_alarms = 0;
 static void alarm_call(Call *) { ++g_alarms; }
-static void VISE_CALL h_log(void *, vise_log_level_t, vise_str_view_t m) { g_log.emplace_back(m.data, m.len); }
+static void VISE_CALL h_log(void *, vise_log_level_t, vise_str_view_t m) { const Hold h(g_lock); g_log.emplace_back(m.data, m.len); }
 static vise_status_t VISE_CALL h_tick(void *, vise_tick_fn fn, void *, vise_handle_t *out) { g_tick = fn; out->id = 999; return VISE_OK; }
 static vise_status_t VISE_CALL h_untick(void *, vise_handle_t) { g_tick = nullptr; return VISE_OK; }
-static vise_status_t VISE_CALL h_cap(void *, vise_str_view_t name, int32_t *out) { *out = std::string(name.data, name.len) == "hooks" ? 1 : 0; return VISE_OK; }
+static vise_status_t VISE_CALL h_cap(void *, vise_str_view_t name, int32_t *out) { const std::string n(name.data, name.len); *out = n == "hooks" || (g_menus && n == "pause_menu") ? 1 : 0; return VISE_OK; }
 static vise_status_t VISE_CALL h_image(void *, vise_target_image_info_v1 *i) { i->base_address = g_base; i->image_size = 184995840; i->coff_timestamp = g_stamp; return VISE_OK; }
 static int g_busy = 0; // so many times a hook cannot be written just then
 static vise_status_t VISE_CALL h_hook(void *, const vise_hook_desc_v1 *d, vise_handle_t *out)
@@ -51,18 +60,83 @@ static vise_status_t VISE_CALL h_hook(void *, const vise_hook_desc_v1 *d, vise_h
 static vise_status_t VISE_CALL h_unhook(void *, vise_handle_t) { ++g_undone; return VISE_OK; }
 static vise_status_t VISE_CALL h_sub(void *, vise_str_view_t name, vise_event_fn fn, void *, vise_handle_t *out) { out->id = ++g_next + 100; g_subs[out->id] = {std::string(name.data, name.len), fn}; return VISE_OK; }
 static vise_status_t VISE_CALL h_unsub(void *, vise_handle_t h) { g_subs.erase(h.id); return VISE_OK; }
-static vise_status_t VISE_CALL h_emit(void *, vise_str_view_t name, vise_str_view_t json, uint32_t) { g_events.push_back(std::string(name.data, name.len) + " " + std::string(json.data, json.len)); return VISE_OK; }
-static void check(bool ok, const char *what) { if (!ok) { ++g_bad; std::printf("FAIL  %s\n", what); for (auto &l : g_log) std::printf("      %s\n", l.c_str()); } }
-static int said(const std::string &part) { int n = 0; for (auto &l : g_log) n += l.find(part) != std::string::npos; return n; }
+static vise_status_t VISE_CALL h_emit(void *, vise_str_view_t name, vise_str_view_t json, uint32_t) { const Hold h(g_lock); g_events.push_back(std::string(name.data, name.len) + " " + std::string(json.data, json.len)); return VISE_OK; }
+static void check(bool ok, const char *what) { const Hold h(g_lock); if (!ok) { ++g_bad; std::printf("FAIL  %s\n", what); for (auto &l : g_log) std::printf("      %s\n", l.c_str()); } }
+static int said(const std::string &part) { const Hold h(g_lock); int n = 0; for (auto &l : g_log) n += l.find(part) != std::string::npos; return n; }
 static vise_str_view_t view(const std::string &s) { return {s.data(), static_cast<decltype(vise_str_view_t::len)>(s.size())}; }
 // As in the game: an order arrives at the next turn, not at once.
 static std::vector<std::pair<std::string, std::string>> g_waiting;
 static void send(const std::string &what, const std::string &json = "") { g_waiting.emplace_back(what, json); }
 static void deliver(const std::string &what, const std::string &json) { const auto subs = g_subs; const std::string name = "patchbay.alarm." + what; for (auto &[id, s] : subs) if (s.first == name) s.second(nullptr, view(name), view(json)); }
 static uint64_t num(const void *p) { return reinterpret_cast<uint64_t>(p); }
+// The pause menu of VISE.
+static vise_pause_entry_desc_v1 g_entry{}; static std::string g_label; static vise_status_t g_entry_answer = VISE_OK;
+static vise_status_t VISE_CALL h_entry(void *, const vise_pause_entry_desc_v1 *d, vise_handle_t *out) { if (g_entry_answer != VISE_OK) return g_entry_answer; g_entry = *d; g_label.assign(d->label.data, d->label.len); out->id = 701; return VISE_OK; }
+static vise_status_t VISE_CALL h_unentry(void *, vise_handle_t) { g_entry = {}; g_label.clear(); return VISE_OK; }
+static std::atomic<int> g_page_on{0}; static vise_status_t g_page_answer = VISE_OK;
+static vise_status_t VISE_CALL h_page(void *, vise_handle_t h, int32_t on) { if (h.id != 701) return VISE_ERR_NOT_FOUND; if (g_page_answer != VISE_OK) return g_page_answer; g_page_on = on; return VISE_OK; }
+
+// Only notes the words, and whether anything is off the screen.
+struct Notes final : keys::Pen {
+    std::vector<std::string> words; bool out = false;
+    void rect(float x, float y, float w, float h, keys::Ink, float) override { out = out || x < 0 || y < 0 || x + w > width + 0.5f || y + h > 1080.5f; }
+    void sweep(float, float, float, float, keys::Ink, keys::Ink) override {}
+    void backdrop() override { words.clear(); out = false; }
+    float wide(keys::Face, float cap, const std::string &t) override { return cap * 0.75f * static_cast<float>(t.size()); }
+    void text(keys::Face face, float cap, float x, float y, const std::string &t, keys::Ink, int align) override { const float w = wide(face, cap, t), left = align < 0 ? x : align == 0 ? x - w / 2 : x - w; out = out || left < 0 || y < 0 || left + w > width || y + cap > 1080; words.push_back(t); }
+    bool has(const std::string &w) const { return std::find(words.begin(), words.end(), w) != words.end(); }
+};
+
+// The page for keys and buttons by itself.
+static void page_alone()
+{
+    static const char *kRows = "scan|Open Scanner|g|Z|Z|c|LB+DPAD_LEFT|LB+DPAD_LEFT|Scanner and app|Scans what you aim at.;run|Run Hack|g|ENTER|ENTER|b|A|A||Runs it.;leave|Close|g|BACKSPACE|BACKSPACE|b|B|B||Closes.;prev|Page Back|a|O|O|b|LB|LB||Turns.;turn|Turn|l|O|O|-|as run|as run|Locks|Turns a wire.;fwd|Forward|f|W|W|-|left stick|left stick|Flying|Flies.";
+    keys::Page p; uint64_t now = 1000; keys::Input none, in; Notes d;
+    check(!p.load("x|y") && !p.load("a|b|g|Z|Z|c|A|A") && !p.load("a|b|gg|Z|Z|c|A|A||") && p.empty(), "nonsense passes for a list"); check(p.load(kRows) && p.rows().size() == 6, "the list of keys");
+    const auto step = [&](const keys::Input &i) { now += 20; const auto r = p.step(i, now); p.paint(d); return r; };
+    const auto tap = [&](std::vector<int> vks) { keys::Input i; for (int v : vks) i.keys[static_cast<size_t>(v)] = true; const auto r = step(i); const auto q = step(none); return r != keys::Page::kNothing ? r : q; };
+    const auto hit = [&](uint32_t b) { keys::Input i; i.pad = b; const auto r = step(i); const auto q = step(none); return r != keys::Page::kNothing ? r : q; };
+    p.open(); in = none; in.keys[0x0D] = true; step(in); step(in); check(!p.waits(), "the Enter that opened it counts"); step(none);
+    check(d.has("PATCHBAY") && d.has("SCANNER AND APP") && d.has("Open Scanner") && d.has("OPEN SCANNER") && d.has("Scans what you aim at.") && d.has("Z") && d.has("LOCKS") && !d.has("Restore Defaults") && d.has("KEYBOARD") && d.has("CONTROLLER") && d.has("Esc") && !d.out, "what is on the page");
+    tap({0x0D}); check(p.waits() && d.has("Press a key"), "Enter does not wait for a key"); check(tap({'5'}) == keys::Page::kNothing && p.waits(), "a number is taken"); check(tap({'G'}) == keys::Page::kChanged && p.rows()[0].key == "G" && !p.waits() && d.has("G") && d.has("Open Scanner is now G."), "a new key");
+    check(p.saved() == "scan|G|LB+DPAD_LEFT run|ENTER|A leave|BACKSPACE|B prev|O|LB turn|O| fwd|W|", "what goes back to the mod");
+    // Taken by another: they change places. Not where the two never meet.
+    tap({0x28}); check(!d.has("Open Scanner is now G."), "old news"); tap({0x0D}); check(tap({'G'}) == keys::Page::kChanged && p.rows()[1].key == "G" && p.rows()[0].key == "ENTER" && d.has("Open Scanner is now Enter."), "the two change places");
+    tap({0x28}); tap({0x28}); check(p.selected() == 3, "down"); tap({0x0D}); tap({'W'}); check(p.rows()[3].key == "W" && p.rows()[5].key == "W", "the app and flying do not meet"); tap({0x0D}); tap({'G'}); check(p.rows()[3].key == "G" && p.rows()[1].key == "W", "one of the two is always in use");
+    check(tap({'R'}) == keys::Page::kChanged && p.rows()[3].key == "O" && p.rows()[4].key == "O", "back to the usual key");
+    // Left and right Shift, Ctrl, Alt come twice.
+    tap({0x0D}); in = none; in.keys[0x10] = in.keys[0xA0] = true; check(step(in) == keys::Page::kChanged && p.rows()[3].key == "LSHIFT", "left Shift"); step(none);
+    tap({0x0D}); check(tap({0x1B}) == keys::Page::kNothing && !p.waits() && p.rows()[3].key == "LSHIFT", "Esc leaves the key as it is"); tap({0x0D}); now += 9000; step(none); check(!p.waits(), "it waits for ever");
+    // The controller, with its shoulder buttons and its stick as well.
+    hit(0x200); check(d.has("LB + D-pad left") && d.has("RB"), "RB does not change the side"); hit(0x100); check(d.has("LSHIFT") || d.has("Left Shift"), "LB does not change it back"); hit(8);
+    hit(1); hit(1); in = none; in.stick = 1; step(in); step(none); check(p.selected() == 0, "up"); in = none; in.pad = 0x1000; step(in); step(in); check(p.waits() && d.has("Hold one, press one"), "A does not wait for buttons"); step(none);
+    in = none; in.stick = 2; step(in); step(none); check(p.waits() && p.selected() == 0, "the stick counts as a button");
+    check(hit(0x4000) == keys::Page::kNothing && p.waits(), "one button alone opens the scanner"); in = none; in.pad = 0x200; step(in); in.pad = 0x204; check(step(in) == keys::Page::kChanged && p.rows()[0].pad == "RB+DPAD_LEFT", "two buttons"); step(none); check(d.has("RB + D-pad left"), "shown by name");
+    hit(0x1000); check(hit(0x40) == keys::Page::kChanged && p.rows()[0].pad == "LS", "a stick by itself"); hit(2); hit(0x1000); check(hit(0x2000) == keys::Page::kChanged && p.rows()[1].pad == "B" && p.rows()[2].pad == "A", "A and B change places"); hit(0x1000); check(hit(1) == keys::Page::kNothing && p.waits(), "the D-pad runs hacks"); hit(0x8000); check(p.rows()[1].pad == "Y", "Y");
+    in = none; in.ps = true; step(in); check(d.has("Triangle") && d.has("Cross") && d.has("L1") && d.has("L3") && !d.has("LB"), "names of a PlayStation controller");
+    for (int i = 0; i < 4; ++i) hit(2); check(p.selected() == 5, "the last but one"); check(hit(0x1000) == keys::Page::kNothing && !p.waits() && d.has("On a controller this one stays as it is."), "the sticks can be set"); hit(2); check(hit(0x1000) == keys::Page::kChanged && p.rows()[0].key == "Z" && p.rows()[0].pad == "LB+DPAD_LEFT" && p.rows()[1].pad == "A" && p.rows()[3].key == "O", "everything back");
+    // The mouse, the way out, and whether it notices when the picture is another one.
+    hit(2); check(p.selected() == 0, "round and round"); in = none; in.x = 100; in.y = 143.2f + 94.4f + 68.5f * 2.5f; step(in); check(p.selected() == 2, "the mouse"); in.keys[1] = true; step(in); check(p.waits(), "a click"); tap({0x1B}); in = none; in.x = 100; in.y = 90; step(in); in.keys[1] = true; step(in); check(d.has("Backspace"), "a click on KEYBOARD");
+    const std::string look = p.look(); step(none); step(none); check(p.look() == look, "it draws for nothing"); p.note("Something else."); check(p.look() != look, "it misses a change"); step(none); check(d.has("Something else."), "a note");
+    in = none; in.x = 5; in.y = 1; in.pointer = true; step(in); const std::string there = p.look(); in.x = 900; step(in); check(p.look() != there, "its own pointer stands still");
+    check(tap({0x1B}) == keys::Page::kClose, "Esc closes"); p.open(); step(none); check(hit(0x2000) == keys::Page::kClose, "B closes"); p.open(); step(none); check(tap({0x02}) == keys::Page::kClose, "the right mouse button closes");
+    // More lines than fit, from the first to the last and back, on narrow and wide screens.
+    std::string many; for (int i = 0; i < 30; ++i) many += (i ? ";" : "") + std::string("k") + std::to_string(i) + "|Line " + std::to_string(i) + "|g|F" + std::to_string(i % 20 + 1) + "|F1|-|as run|as run|" + (i % 7 == 0 ? "Part " + std::to_string(i / 7) : "") + "|About a line that is long enough to need more than one row on the page.";
+    check(p.load(many), "thirty lines"); p.open(); step(none); check(!d.has("Line 29"), "all at once");
+    for (const float w : {1728.f, 1920.f, 2580.f}) { d.width = w; for (int i = 0; i < 31; ++i) { check(d.has(p.selected() == 30 ? "Restore Defaults" : "Line " + std::to_string(p.selected())) && !d.out, "the picked line is off the page"); tap({0x28}); } for (int i = 0; i < 31; ++i) { tap({0x26}); check(d.has(p.selected() == 30 ? "Restore Defaults" : "Line " + std::to_string(p.selected())) && !d.out, "the picked line is off the page, upwards"); } }
+    // The real letters: solid everywhere, and something on it.
+    screen::Painter paint; for (const auto &[w, h] : {std::pair{1920, 1080}, std::pair{2474, 1392}, std::pair{3440, 1440}, std::pair{800, 450}}) {
+        check(paint.size(w, h) && paint.draw(p), "it cannot draw"); const uint32_t *px = static_cast<const uint32_t *>(paint.bits()); size_t clear = 0, light = 0; for (size_t i = 0; i < static_cast<size_t>(w) * static_cast<size_t>(h); ++i) { clear += (px[i] >> 24) != 255; light += (px[i] & 0xFFFFFF) > 0xF0F0F0; }
+        check(clear == 0 && light > static_cast<size_t>(w) * static_cast<size_t>(h) / 200, "the picture"); }
+    check(paint.wide(keys::kCondensed, 20, "") == 0 && paint.wide(keys::kPlain, 20, "WWWW") > paint.wide(keys::kPlain, 20, "ii"), "how wide words are");
+}
 
 int main(int, char **argv)
 {
+    // Two runs side by side, because both have to wait a lot: "menu" the pause menu, "shop" everything else.
+    const bool menu = std::strcmp(argv[3], "menu") == 0;
+    if (menu)
+        page_alone();
     g_base = num(VirtualAlloc(nullptr, 184995840, MEM_RESERVE, PAGE_NOACCESS));
     const uint64_t hash = 0x1FC70F329BB6F5B9ull;
     VirtualAlloc(reinterpret_cast<void *>(g_base + 0x0446A000), 0x2000, MEM_COMMIT, PAGE_READWRITE);
@@ -75,6 +149,7 @@ int main(int, char **argv)
     host.size = sizeof(host); host.abi_major = VISE_ABI_MAJOR; host.abi_minor = VISE_ABI_MINOR;
     host.log = h_log; host.register_tick = h_tick; host.unregister_tick = h_untick; host.query_capability = h_cap; host.target_image = h_image;
     host.register_hook = h_hook; host.unregister_hook = h_unhook; host.subscribe_event = h_sub; host.unsubscribe_event = h_unsub; host.emit_event = h_emit;
+    host.register_pause_entry = h_entry; host.unregister_pause_entry = h_unentry; host.set_pause_page_active = h_page;
     vise_plugin_info_v1 info{};
     const auto tick = [] { const auto now = g_waiting; g_waiting.clear(); for (auto &[what, json] : now) deliver(what, json); if (g_tick) g_tick(nullptr, 0.016); };
     const auto answer = [](const char *what) { const bool ok = !g_events.empty() && g_events.back() == std::string("patchbay.alarm.state \"") + what + "\""; g_events.clear(); return ok; };
@@ -100,19 +175,76 @@ int main(int, char **argv)
         for (const auto &p : all_of) { std::memcpy(code + (p.begin - 0x00500000) + 0x40, p.code.data(), p.code.size()); table[n * 3] = p.begin; table[n * 3 + 1] = p.end; table[n * 3 + 2] = 0x2000 + n * 32; uint8_t *u = infos + n * 32; u[0] = p.chained != 0 ? 0x21 : 1; u[2] = 1; if (p.chained != 0) std::memcpy(u + 4 + 4, table + (n - 1) * 3, 12); ++n; }
         nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION] = {0x1000, n * 12};
     };
-    // Controllers. Without VISE's file for them nothing happens, and one alone is left to VISE.
+    // PlayStation controllers: what they send, byte by byte. The first is what a DualSense sent by cable on 2026-12-24 with L1 and d-pad left held.
+    {
+        ps::State q; const auto is = [&](uint16_t down, int lt, int rt, int lx, int ly) { return q.buttons == down && q.lt == lt && q.rt == rt && q.lx == lx && q.ly == ly; };
+        uint8_t cable[64] = {0x01, 0x84, 0x81, 0x82, 0x7D, 0, 0, 9, 0x06, 0x01, 0x00};
+        check(ps::parse(ps::kDualSense, cable, 64, q) && is(0x0104, 0, 0, 1028, -257), "DualSense by cable");
+        uint8_t full[78] = {0x31, 0x10, 0x00, 0xFF, 0x80, 0x80, 0x40, 0xFF, 9, 0x28, 0xF0, 0x00};
+        check(ps::parse(ps::kDualSense, full, 78, q) && is(0x1000 | 0x20 | 0x10 | 0x40 | 0x80, 0x40, 0xFF, -32768, -32639), "DualSense by Bluetooth: Cross, Create, Options, L3, R3, stick down left");
+        uint8_t small[78] = {0x01, 0xFF, 0x00, 0x80, 0x80, 0x81, 0x02, 0x00, 0x10, 0x20};
+        check(ps::parse(ps::kDualSense, small, 78, q) && is(0x8000 | 0x1 | 0x8 | 0x200, 0x10, 0x20, 32639, 32767), "DualSense by Bluetooth, the short report: Triangle, R1, up right");
+        check(ps::parse(ps::kDualSense, small, 10, q) && q.buttons == (0x8000 | 0x1 | 0x8 | 0x200), "the short report, cut");
+        uint8_t four[64] = {0x01, 0x80, 0x80, 0x80, 0x80, 0x54, 0x01, 0x00, 0xFF, 0x00};
+        check(ps::parse(ps::kDualShock, four, 64, q) && is(0x4000 | 0x2000 | 0x2 | 0x100, 0xFF, 0, 0, 0), "DualShock 4 by cable: Square, Circle, down, L1");
+        uint8_t blue[78] = {0x11, 0xC0, 0x00, 0x80, 0x80, 0x80, 0x80, 0x18, 0x00, 0x00, 0x00, 0x80};
+        check(ps::parse(ps::kDualShock, blue, 78, q) && is(0x4000, 0, 0x80, 0, 0), "DualShock 4 by Bluetooth");
+        uint8_t odd[78] = {0x02}; check(!ps::parse(ps::kDualSense, odd, 78, q) && !ps::parse(ps::kDualSense, cable, 5, q) && !ps::parse(ps::kDualShock, full, 78, q), "nonsense counts as a press");
+        check(ps::kind_of(L"\\\\?\\HID#VID_054C&PID_0CE6&MI_03#8&15ef&0&0000#{4d1e}") == ps::kDualSense && ps::kind_of(L"\\\\?\\hid#{00001124-0000}_vid&0002054c_pid&0ce6#9&1") == ps::kDualSense
+            && ps::kind_of(L"hid#vid_054c&pid_09cc#1") == ps::kDualShock && ps::kind_of(L"hid#vid_054c&pid_1234#1") == ps::kNone && ps::kind_of(L"hid#vid_045e&pid_0ce6#1") == ps::kNone, "which one it is");
+    }
+    // Controllers. Without VISE's file for them nothing happens.
     g_stamp = 1; check(init(&host, &info) == VISE_OK, "init"); tick(); check(g_events.empty(), "controllers out of nowhere");
     HMODULE x = LoadLibraryA(argv[2]); if (!x) { std::printf("FAIL  no pretend controllers: %lu\n", GetLastError()); return 1; }
     const auto pad = reinterpret_cast<void(__cdecl *)(int, int, int, int, int, int)>(reinterpret_cast<void *>(GetProcAddress(x, "test_pad"))); // slot, there, buttons, right trigger, left stick across, up
     const auto asked = reinterpret_cast<int(__cdecl *)()>(reinterpret_cast<void *>(GetProcAddress(x, "test_empty_asked")));
     const auto turns = [&](int n) { for (int i = 0; i < n; ++i) tick(); };
     const auto last = [&](const char *what) { return !g_events.empty() && g_events.back() == std::string("patchbay.pads \"") + what + "\""; };
-    pad(0, 1, 0x1000, 0, 0, 0); turns(8); check(g_events.empty() && said("1 Xbox controllers connected") == 1, "one controller is not left to VISE");
+    const auto made_up = reinterpret_cast<void(__cdecl *)(int, int)>(reinterpret_cast<void *>(GetProcAddress(x, "test_made_up")));
+    // The line in the pause menu, with VISE's overlay off as it is with frame generation.
+    if (menu) {
+        stop(&host);
+        const auto order = [&](const std::string &json) { const auto subs = g_subs; for (auto &[id, sub] : subs) if (sub.first == "patchbay.menu") sub.second(nullptr, view(sub.first), view(json)); };
+        g_log.clear(); g_events.clear(); check(init(&host, &info) == VISE_OK, "init"); order("\"on\""); check(g_label.empty() && said("does not take a line") == 1, "a VISE without a pause menu");
+        g_menus = true; g_entry_answer = VISE_ERR_OUT_OF_MEMORY; order("\"on\""); check(g_label.empty() && said("does not take a line") == 2, "a full pause menu"); g_entry_answer = VISE_OK;
+        order("\"on\""); check(g_label == "Patchbay" && g_entry.flags == VISE_PAUSE_ENTRY_FLAG_TOP_LEVEL && g_entry.size == sizeof(g_entry) && said("is in the pause menu") == 1, "it is not in the pause menu"); order("\"on\""); check(said("is in the pause menu") == 1, "twice");
+        if (g_entry.on_select == nullptr) { std::printf("panel: FAILED\n"); return 1; } check(g_entry.on_select(nullptr, vise_handle_t{701}) == 1 && !g_events.empty() && g_events.back() == "patchbay.page \"open\"", "to pick it does nothing");
+        order("\"\""); check(g_label.empty(), "the mod goes, the line stays"); order("\"on\""); check(g_label == "Patchbay", "a second time");
+        // The page over it, in a window off the screen that plays the game. Nothing ticks, as in the paused game.
+        const auto list = [&](const std::string &json) { const auto subs = g_subs; for (auto &[id, sub] : subs) if (sub.first == "patchbay.list") sub.second(nullptr, view(sub.first), view(json)); };
+        const auto newest = [&] { const Hold h(g_lock); return g_events.empty() ? std::string() : g_events.back(); }; const auto until_so = [&](const std::function<bool()> &so, int ms = 3000) { for (int i = 0; i < ms / 5 && !so(); ++i) Sleep(5); return so(); };
+        const auto page = [&] { HWND w = nullptr; while ((w = FindWindowExW(nullptr, w, L"PatchbayPage", nullptr)) != nullptr) { DWORD who = 0; GetWindowThreadProcessId(w, &who); if (who == GetCurrentProcessId()) return w; } return w; }; const auto shown = [&] { const HWND w = page(); return w != nullptr && IsWindowVisible(w); };
+        const auto pick = [&] { { const Hold h(g_lock); g_events.clear(); g_log.clear(); } return g_entry.on_select(nullptr, vise_handle_t{701}); }; const auto press = [&](uint32_t kind = VISE_PAUSE_CMD_UNKNOWN) { vise_pause_command_v1 c{}; c.size = sizeof(c); c.kind = kind; return g_entry.on_command(nullptr, vise_handle_t{701}, &c); };
+        const auto hit = [&](int buttons, int across = 0, int up = 0) { pad(0, 1, buttons, 0, across, up); Sleep(60); pad(0, 1, 0, 0, 0, 0); Sleep(60); };
+        const std::string rows = "\"scan|Open Scanner|g|Z|Z|c|LB+DPAD_LEFT|LB+DPAD_LEFT|Scanner|Scans.;run|Run Hack|g|ENTER|ENTER|b|A|A||Runs.\"", open = "patchbay.page \"open\""; pad(0, 1, 0, 0, 0, 0); for (int i = 1; i < 4; ++i) pad(i, 0, 0, 0, 0, 0); tick();
+        list(rows); check(pick() == 1 && newest() == open && said("window was not found") == 1 && g_page_on == 0 && press() == 0, "no window of the game");
+        WNDCLASSW kind{}; kind.lpfnWndProc = &DefWindowProcW; kind.lpszClassName = L"sgaWindowClass"; kind.hInstance = GetModuleHandleW(nullptr); RegisterClassW(&kind); const HWND focus = GetForegroundWindow();
+        const HWND window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"sgaWindowClass", L"", WS_POPUP, -6000, -5000, 800, 450, nullptr, nullptr, kind.hInstance, nullptr); ShowWindow(window, SW_SHOWNOACTIVATE);
+        const auto fits = [&] { RECT a{}, b{}; GetWindowRect(window, &a); return page() != nullptr && GetWindowRect(page(), &b) && EqualRect(&a, &b); };
+        list("\"x|y\""); check(said("makes no sense") == 1 && pick() == 1 && newest() == open && g_page_on == 0, "a list that makes no sense"); list(rows); g_page_answer = VISE_ERR_ALREADY_REGISTERED; check(pick() == 1 && newest() == open && said("does not hand over") == 1 && !shown(), "another page is there"); g_page_answer = VISE_OK;
+        pad(0, 1, 0x1000, 0, 0, 0); check(pick() == 1 && g_page_on == 1 && press() == 1 && until_so(shown) && fits() && said("the page is on the screen, 800 x 450") == 1 && newest().empty(), "the page does not come up over the pause menu");
+        const auto style = GetWindowLongPtrW(page(), GWL_EXSTYLE); check((style & WS_EX_TRANSPARENT) == 0 && (style & WS_EX_LAYERED) != 0 && (style & WS_EX_TOPMOST) != 0 && (style & WS_EX_NOACTIVATE) != 0 && GetForegroundWindow() == focus, "clicks go through it, or it takes the focus"); g_page_on = 0; check(until_so([] { return g_page_on == 1; }), "a pause menu that is built anew gets the presses");
+        Sleep(60); pad(0, 1, 0, 0, 0, 0); Sleep(60); check(pick() == 1 && newest().empty(), "picked twice"); hit(8); hit(0, 0, -30000); hit(0x1000); check(newest().empty(), "changed too early"); hit(0x8000); check(until_so([&] { return newest() == "patchbay.binds \"scan|Z|LB+DPAD_LEFT run|ENTER|Y\""; }), "a changed button does not get to the mod");
+        SetWindowPos(window, nullptr, -6100, -5100, 1280, 720, SWP_NOZORDER | SWP_NOACTIVATE); check(until_so(fits), "it stays where the window was"); list("\"x|y\""); check(shown(), "a list while it is open");
+        pad(0, 1, 0x2000, 0, 0, 0); check(until_so([&] { return !shown(); }) && press() == 1, "B does not close it, or gets to the pause menu as well"); Sleep(400); check(press() == 1, "B is still held"); pad(0, 1, 0, 0, 0, 0); check(until_so([&] { return press() == 0; }) && g_page_on == 0 && newest() != open && said("pause menu: closed") == 1, "the pause menu does not get its presses back");
+        // The same pause, once more: what was changed is still there. Then the game goes on without anybody having closed the page.
+        check(pick() == 1 && until_so(shown), "a second time"); hit(8); hit(2); hit(0x4000); check(until_so([&] { return newest() == "patchbay.binds \"scan|Z|LB+DPAD_LEFT run|ENTER|A\""; }), "it has forgotten the button"); Sleep(500); check(shown(), "it closes by itself"); for (int i = 0; i < 100 && shown(); ++i) { tick(); Sleep(10); } check(!shown() && until_so([&] { return press() == 0; }) && said("the game goes on") == 1, "it stays when the game goes on");
+        // Where scripts run in the pause menu too, that says nothing.
+        pick(); for (int i = 0; i < 150; ++i) { tick(); Sleep(10); } check(shown(), "ticks close it though they never stood still"); hit(0x2000); check(until_so([&] { return press() == 0; }), "closed");
+        // A controller that only the game hears: it is told what to do, and then the mod's own page comes.
+        pad(0, 0, 0, 0, 0, 0); pick(); check(until_so(shown), "without a controller"); Sleep(1300); press(VISE_PAUSE_CMD_ACCEPT); Sleep(600); check(shown(), "no time to read it"); check(until_so([&] { return newest() == open; }, 7000) && !shown() && until_so([&] { return press() == 0; }) && said("only the game hears") == 1, "nobody gets anywhere with such a controller");
+        // The mod goes while it is open, and VISE does.
+        pick(); check(until_so(shown), "open"); order("\"\""); check(!shown() && page() == nullptr && g_page_on == 0 && g_label.empty(), "the mod goes, the page stays"); order("\"on\""); pick(); check(until_so(shown), "open again"); stop(&host); check(!shown() && page() == nullptr && g_page_on == 0 && g_label.empty() && g_subs.empty(), "something is left behind"); DestroyWindow(window);
+        std::printf("%s\n", g_bad == 0 ? "panel, pause menu: all checks passed" : "panel, pause menu: FAILED");
+        return g_bad == 0 ? 0 : 1;
+    }
+    pad(0, 1, 0x1000, 0, 0, 0); turns(8); check(last("4096 0 0 0 0 0 0 1 0") && g_events.size() == 1 && said("1 Xbox controllers connected") == 1, "one controller alone is not passed on");
+    made_up(0, 1); turns(1); check(last("4096 0 0 0 0 0 0 0 0"), "the keyboard passes for a controller"); made_up(0, 0); turns(1); check(last("4096 0 0 0 0 0 0 1 0"), "a real one is not seen as real");
     check(asked() <= 4, "it keeps asking for controllers that are not there"); turns(50); check(asked() <= 4, "it asks all the time");
-    pad(2, 1, 0, 0, 0, 0); Sleep(2100); turns(5); check(last("4096 0 0 0 0 0 0") && said("2 Xbox controllers connected, all are read") == 1, "the second one is not noticed");
-    pad(2, 1, 0x0104, 255, -32768, 9000); turns(1); check(last("4356 0 1000 -1000 46 0 0"), "they are not put together"); const size_t sent = g_events.size(); turns(20); check(g_events.size() == sent, "it says the same again and again");
-    pad(0, 1, 0, 0, 7849, 20000); turns(1); check(last("260 0 1000 -1000 487 0 0"), "the stronger one of two sticks"); check(said("buttons come from controller 1") == 1 && said("buttons come from controller 3") == 1, "which one is used");
-    pad(2, 0, 0, 0, 0, 0); turns(1); check(last("off"), "one again"); pad(0, 0, 0, 0, 0, 0); turns(3); check(last("off") && g_events.size() == sent + 2, "none");
+    pad(2, 1, 0, 0, 0, 0); Sleep(2100); turns(5); check(last("4096 0 0 0 0 0 0 1 0") && said("2 Xbox controllers connected, all are read") == 1, "the second one is not noticed");
+    pad(2, 1, 0x0104, 255, -32768, 9000); turns(1); check(last("4356 0 1000 -1000 46 0 0 1 0"), "they are not put together"); const size_t sent = g_events.size(); turns(20); check(g_events.size() == sent, "it says the same again and again");
+    pad(0, 1, 0, 0, 7849, 20000); turns(1); check(last("260 0 1000 -1000 487 0 0 1 0"), "the stronger one of two sticks"); check(said("buttons come from controller 1") == 1 && said("buttons come from controller 3") == 1, "which one is used");
+    pad(2, 0, 0, 0, 0, 0); turns(1); check(last("0 0 0 0 487 0 0 1 0"), "one again"); pad(0, 0, 0, 0, 0, 0); turns(3); check(last("off") && g_events.size() == sent + 3, "none");
     stop(&host); g_log.clear(); g_events.clear();
 
     // Another build, and one where the call is not at its place.
@@ -125,7 +257,7 @@ int main(int, char **argv)
     std::memcpy(reinterpret_cast<uint8_t *>(g_base) + 0x0446A780 + 0x31, &hash, 8);
     const uint64_t alarm_hash = 0x458EBEB961382E0Aull; std::memcpy(reinterpret_cast<uint8_t *>(g_base) + 0x0446A810 + 0x31, &alarm_hash, 8);
     g_log.clear(); g_events.clear(); g_undone = 0; game_code(); g_busy = 3;
-    check(init(&host, &info) == VISE_OK && g_tick && g_hooks.size() == 2 && g_hooks.count(0x02DFDDF0) && g_hooks.count(0x0446A810) && said("2.7 ready") == 1, "it does not start");
+    check(init(&host, &info) == VISE_OK && g_tick && g_hooks.size() == 2 && g_hooks.count(0x02DFDDF0) && g_hooks.count(0x0446A810) && said("2.12 ready") == 1, "it does not start");
     if (g_hooks.size() != 2) return 1;
     const uint64_t hit_first = GetTickCount64(); while (said("can be held back") < 6 && GetTickCount64() - hit_first < 5000) { tick(); Sleep(5); }
     for (const uint32_t rva : {0x00501000u, 0x00502000u, 0x00503000u, 0x00504000u, 0x00506000u, 0x00507000u, 0x0050C000u}) check(g_hooks.count(rva) == 1, "a function that sets the alarm bit is not found");

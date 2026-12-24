@@ -1,7 +1,7 @@
--- PATCHBAY 0.65.3 - a city-hacking mod for VISE Luau (single-player only).
+-- PATCHBAY 0.69.0 - a city-hacking mod for VISE Luau (single-player only).
 -- By @abyssalcurse, MIT license. Original code, names and interface. Contains no game files.
 --
--- Phone       open the Patchbay app: arrows or d-pad to move, Enter or A to run, Backspace or B to close
+-- Phone       open the Patchbay app (lib/patchbay_app.luau): arrows or d-pad to move, Enter or A to run, Backspace or B to close
 -- Hold Z      scan: puts four corners around the car or person you aim at; 1-9 runs a hack on it
 -- T           next target while scanning
 -- B           open / close the app while the phone is out (O / P change page, 1-9 pick)
@@ -15,12 +15,13 @@
 -- the mod uses text mode: the game's own subtitles and tips, and a typed code instead of a lock.
 -- Cameras, alarm panels, safes, locks, letters and more are in lib/, the sounds in patchbay_sounds.
 
+-- As they come. They can be changed in the app and from the pause menu (lib/patchbay_keys.luau).
 local KEY = {
 	scan = "Z", next_target = "T", deck = "B", kite = "U", jam = "C", leave = "BACKSPACE",
 	page_prev = "O", page_next = "P",
 	fwd = "W", back = "S", left = "A", right = "D", up = "Y", down = "N",
 	look_up = "I", look_down = "K", look_left = "J", look_right = "L",
-	rotate = "O", abort = "P", picture = "V",
+	rotate = "O", abort = "P", picture = "V", run = "ENTER",
 }
 
 local PI = math.pi
@@ -42,8 +43,8 @@ end
 local save = {
 	credits = 0,
 	experimental = false, trace_on = true, markers = true, cars = true, text_mode = false,
-	panel = false, radio = true, cuffs = true, cuff_state = "", roam_state = "", alarm_state = "", code_state = "", disarm_state = "", safe_state = "", atm_state = "", panels = {}, drone_model = "", drone_asked = 0,
-	pad_scan = 1, tap_scan = false, drone_look = true, phone_screen = true, screen_state = "",
+	panel = false, radio = true, cuffs = true, cuff_state = "", roam_state = "", alarm_state = "", code_state = "", disarm_state = "", safe_state = "", atm_state = "", close_state = "", panels = {}, drone_model = "", drone_asked = 0,
+	pad_scan = 1, tap_scan = false, drone_look = true, phone_screen = true, screen_state = "", binds = "",
 }
 
 -- How far everything goes. These were six upgrades to buy once; now everyone has all of them.
@@ -626,14 +627,20 @@ end
 ---------------------------------------------------------------- keyboard and controller
 
 -- Everything that is played with goes through here. ctl.pad says which of the two was used last, so that the hints
--- on screen name the right buttons. A keyboard-to-controller mapper (VISE has one) also presses controller buttons
--- for keys, so a button that comes together with a key or the mouse does not count.
-local ctl = { pad = false, now = {}, edge = {}, long = {}, scan = false, after = 0, row = 1, was_key = false }
+-- on screen name the right buttons. One press may come both ways:
+--   a keyboard that plays a controller (VISE has a plugin for it, some launchers do it themselves) presses buttons for keys. Unless there is a
+--   controller one can hold, a button that comes right with a key or a mouse button does not count.
+--   a controller that plays a keyboard (Steam Input) presses keys for buttons. There the button counts and the key does not. Up to 0.65.3 it was
+--   the key, and any other key that was held meant that the controller did nothing at all.
+local ctl = { pad = false, now = {}, edge = {}, long = {}, mute = {}, keys = {}, fell = {}, key_at = -9, pressed_at = -9, acted_at = -9, scan = false, after = 0, row = 1 }
 
--- All controllers, where there are several (lib/patchbay_pads.luau).
+-- Every controller, whichever way it gets here (lib/patchbay_pads.luau).
 do
 	local ok, all = pcall(require, "patchbay_pads")
-	ctl.input = ok and all.version == 1 and all or vise.input
+	ctl.input = ok and all.version == 3 and all or vise.input
+	if ctl.input ~= vise.input then all.start({ call = call, log = log, busy = function() return S.deck or S.scanning or S.puzzle ~= nil end })
+	else log("controllers: only what VISE reads, lib/patchbay_pads.luau is missing or another version") end
+	if type(vise.input.pad_is_down) ~= "function" then log("controllers: this VISE cannot read them, 0.9.8 or later can") end
 end
 ctl.BUTTONS = { "A", "B", "X", "Y", "LB", "RB", "LS", "RS", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT" }
 ctl.PS = { A = "Cross", B = "Circle", X = "Square", Y = "Triangle", LB = "L1", RB = "R1", LS = "L3", RS = "R3", LT = "L2", RT = "R2" }
@@ -661,61 +668,73 @@ ctl.block = function(list)
 	for _, action in ipairs(list) do call("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, action, false) end
 end
 
--- What a button is called on the controller in use.
-ctl.name = function(button)
-	if ctl.sony then return ctl.PS[button] or button end
-	return button
-end
-
-ctl.any_key = function()
-	if type(vise.input.is_key_down) ~= "function" then return false end
+-- Which keys and mouse buttons are down, and since when. Whether one went down just now.
+ctl.look_keys = function()
+	local new = false
+	ctl.fell = {} -- the ones that went down just now
+	if type(vise.input.is_key_down) ~= "function" then return new end
 	for vk = 1, 254 do
 		-- 0xC3 to 0xDA are Windows' own codes for controller buttons.
-		if (vk < 0xC3 or vk > 0xDA) and vise.input.is_key_down(vk) == true then return true end
+		if (vk < 0xC3 or vk > 0xDA) and vise.input.is_key_down(vk) == true then
+			if ctl.keys[vk] == nil then
+				ctl.keys[vk], ctl.key_at, new = S.clock, S.clock, true
+				table.insert(ctl.fell, vk)
+			end
+		else
+			ctl.keys[vk] = nil
+		end
 	end
-	return false
+	return new
+end
+
+-- A press of a key, unless it is only the echo of a button.
+ctl.key = function(name)
+	if not vise.input.just_pressed(name) or (ctl.real and S.clock - ctl.pressed_at < 0.2) then return false end
+	ctl.acted_at = S.clock
+	return true
 end
 
 ctl.update = function(dt)
 	ctl.edge = {}
-	local there = type(ctl.input.pad_is_down) == "function" and type(ctl.input.pad_connected) == "function" and ctl.input.pad_connected() == true
-	if there ~= ctl.there then
-		ctl.there = there
+	local pads, new = ctl.input, ctl.look_keys()
+	local keyed = S.clock - ctl.key_at < 0.25
+	if pads.tick ~= nil then pads.tick(dt, keyed) end
+	local there = type(pads.pad_is_down) == "function" and type(pads.pad_connected) == "function" and pads.pad_connected() == true
+	if ctl.there and not there then ctl.pad, ctl.scan = false, false end -- it was unplugged
+	if there ~= ctl.there or S.clock >= (ctl.kind_at or 0) then -- now and then, as another one may have come
+		ctl.there, ctl.kind_at = there, S.clock + 1
+		ctl.real = there and pads.real ~= nil and pads.real()
 		if there then
-			local kind = type(ctl.input.pad_type) == "function" and ctl.input.pad_type() or "xbox"
-			ctl.sony = kind == "dualsense" or kind == "dualshock"
+			local kind = type(pads.pad_type) == "function" and pads.pad_type() or "xbox"
+			-- "generic" is what the launcher hands to the game alone: Xbox ones come another way, so it is a PlayStation one.
+			ctl.sony = kind == "dualsense" or kind == "dualshock" or kind == "generic"
 			if kind ~= ctl.kind_told then
 				ctl.kind_told = kind
 				log("controller: " .. tostring(kind))
 			end
-		else
-			ctl.pad, ctl.scan = false, false
 		end
 	end
 	local fresh = false
 	for _, b in ipairs(ctl.BUTTONS) do
-		local down = there and ctl.input.pad_is_down(b) == true
-		if down and not ctl.now[b] then ctl.edge[b], fresh = true, true end
-		ctl.long[b] = down and (ctl.long[b] or 0) + dt or nil
+		local down = there and pads.pad_is_down(b) == true
+		if down and not ctl.now[b] then
+			if keyed and not ctl.real then
+				ctl.mute[b], ctl.muted = true, (ctl.muted or 0) + 1
+				if ctl.muted == 12 and not ctl.heard then log("controller: its buttons always come together with keys, so they count as keys. Steam Input, or another helper?") end
+			else
+				fresh, ctl.pressed_at = true, S.clock
+				ctl.heard = true
+				if pads.count ~= nil then pads.count(b) end
+				-- Its key was a moment faster, and has done it already. Not where two buttons belong together: no key does that.
+				if S.clock - ctl.acted_at < 0.12 and not ctl.now.LB and not ctl.now.RB then ctl.mute[b] = true else ctl.edge[b] = true end
+			end
+		elseif not down then
+			ctl.mute[b] = nil
+		end
+		ctl.long[b] = down and not ctl.mute[b] and (ctl.long[b] or 0) + dt or nil
 		ctl.now[b] = down
 	end
-	if not fresh and not ctl.pad then return end
-	if ctl.any_key() then
-		ctl.pad, ctl.edge = false, {}
-	elseif fresh then
-		ctl.pad = true
-	end
-end
-
-ctl.hit = function(button) return ctl.edge[button] == true end
-
--- Like hit, and again and again while the button is held.
-ctl.again = function(button)
-	if ctl.edge[button] then return true end
-	local t = ctl.long[button]
-	if t == nil or not ctl.pad or t < 0.4 then return false end
-	ctl.long[button] = t - 0.13
-	return true
+	if fresh then ctl.pad, ctl.kind_at = true, 0 elseif new and S.clock - ctl.pressed_at > 0.25 then ctl.pad = false end
 end
 
 -- A stick or trigger, 0 while the keyboard is in use.
@@ -726,29 +745,28 @@ ctl.stick = function(name)
 	return v
 end
 
--- The buttons for the scanner, and with the same button held, D-pad up for the app.
-ctl.way = function() return ctl.WAYS[save.pad_scan] or ctl.WAYS[1] end
-
-ctl.scan_pressed = function()
-	local way = ctl.way()
-	if ctl.now.LB and ctl.hit("DPAD_LEFT") then return true end
-	if way[1] == "LS" then return ctl.now.LS and ctl.now.RS and (ctl.hit("LS") or ctl.hit("RS")) end
-	if way[1] == nil then return ctl.hit(way[2]) and not ctl.now.LB and not ctl.now.RB and not ctl.scan end
-	return ctl.now[way[1]] and ctl.hit(way[2])
-end
-
-ctl.app_pressed = function() return (ctl.now.LB or (ctl.now.RB and ctl.way()[1] == "RB")) and ctl.hit("DPAD_UP") end
-
-ctl.scan_name = function(way)
-	if way[1] == nil then return "D-pad left" end
-	if way[1] == "LS" then return ctl.name("LS") .. " + " .. ctl.name("RS") end
-	return ctl.name(way[1]) .. " + D-pad left"
-end
-
--- All the buttons that open it, for messages.
-ctl.scan_names = function()
-	local first, way = ctl.scan_name(ctl.WAYS[1]), ctl.way()
-	return way == ctl.WAYS[1] and first or ctl.scan_name(way) .. " or " .. first
+-- Which key and button does what: ctl.hit, again, down, name, way, scan_pressed, app_pressed, scan_name, scan_names, say, four and help.
+local can_set, Keys = pcall(require, "patchbay_keys")
+if can_set and Keys.version ~= 4 then can_set, Keys = false, "lib/patchbay_keys.luau is another version" end
+if can_set then
+	Keys.start({ S = S, KEY = KEY, ctl = ctl, save = save, call = call, text = function(...) ctl.text(...) end, write = write_save, log = log, sound = function(name, loud) ctl.sound(name, loud) end, close = function() ctl.close_app() end,
+		changed = function() if ctl.changed ~= nil then ctl.changed() end end })
+else
+	-- As it comes, and nothing to change.
+	log("keys as usual, no page for them: " .. tostring(Keys))
+	Keys = { load = function() end, show = function() end, leave = function() end, tend = function() end, forget_scan = function() end }
+	ctl.hit = function(b) return ctl.edge[b] == true end
+	ctl.again, ctl.down = ctl.hit, function(b) return ctl.now[b] == true end
+	ctl.name = function(b) return ctl.sony and ctl.PS[b] or b end
+	ctl.way = function() return ctl.WAYS[1] end
+	ctl.scan_pressed = function() return ctl.now.LB and ctl.edge.DPAD_LEFT == true end
+	ctl.app_pressed = function() return ctl.now.LB and ctl.edge.DPAD_UP == true end
+	ctl.waiting = function() return ctl.now.LB end
+	ctl.scan_name = function() return ctl.name("LB") .. " + D-pad left" end
+	ctl.scan_names = ctl.scan_name
+	ctl.say = function(id) return KEY[id] end
+	ctl.four = function(a, b, c, d) return KEY[a] .. KEY[b] .. KEY[c] .. KEY[d] end
+	ctl.help = function() return "Scan: hold Z or press " .. ctl.scan_name() end
 end
 
 -- What the player did, in vise.log: without it a session in which nothing seems to work leaves no trace.
@@ -777,7 +795,7 @@ local function run_camera(dt)
 		ctl.after = 0.3
 		return kite.home()
 	end
-	if (vise.input.just_pressed(KEY.leave) or (ctl.hit("B") and not ctl.scan)) and not S.deck then
+	if (ctl.key(KEY.leave) or (ctl.hit("B") and not ctl.scan)) and not S.deck then
 		ctl.after = 0.3
 		close_cam()
 		return
@@ -793,7 +811,7 @@ local function run_camera(dt)
 
 	if S.mode == "kite" then
 		if ctl.hit("A") and not ctl.scan and not S.deck then kite.jam() end
-		if ctl.hit("X") or vise.input.just_pressed(KEY.picture) then save.drone_look = not save.drone_look write_save() end
+		if ctl.hit("X") or ctl.key(KEY.picture) then save.drone_look = not save.drone_look write_save() end
 		drone_look(save.drone_look)
 		-- Flies like an FPV drone that levels itself: it takes a moment to pick up speed, glides on when you let go,
 		-- and leans into its turns.
@@ -907,18 +925,24 @@ end
 -- All directions are up, down, left, right.
 local can_lock, Locks = pcall(require, "patchbay_locks")
 if can_lock and type(Locks.page) ~= "function" then can_lock, Locks = false, "lib/patchbay_locks.luau is an old one" end
-local lock = { bag = {}, refused = 0, KEYS = { KEY.look_up, KEY.look_down, KEY.look_left, KEY.look_right }, ARROWS = { "UP", "DOWN", "LEFT", "RIGHT" } }
+local lock = { bag = {}, refused = 0, KEYS = {}, ARROWS = { "UP", "DOWN", "LEFT", "RIGHT" } }
 
 ctl.CODE = { "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT" }
-ctl.CODE_NAMES = { [KEY.look_up] = "UP", [KEY.look_down] = "DOWN", [KEY.look_left] = "LEFT", [KEY.look_right] = "RIGHT" }
+ctl.changed = function()
+	lock.KEYS = { KEY.look_up, KEY.look_down, KEY.look_left, KEY.look_right }
+	ctl.CODE_NAMES = { [KEY.look_up] = "UP", [KEY.look_down] = "DOWN", [KEY.look_left] = "LEFT", [KEY.look_right] = "RIGHT" }
+end
+ctl.changed()
 
-lock.sound = function(name)
+-- Also for the app, whose sounds begin with app_.
+lock.sound = function(name, loud)
 	if lock.refused >= 3 or type(vise.audio) ~= "table" then return end
 	local x, y, z = nil, nil, nil
 	local me = player()
 	if me ~= nil then x, y, z = coords(me) end
 	if x == nil then return end
-	local ok, id = pcall(vise.audio.play_at, "patchbay_sounds/lock_" .. name .. ".wav", x, y, z, { volume = 0.6, near = 5, far = 50 })
+	if string.sub(name, 1, 4) ~= "app_" then name = "lock_" .. name end
+	local ok, id = pcall(vise.audio.play_at, "patchbay_sounds/" .. name .. ".wav", x, y, z, { volume = loud or 0.6, near = 5, far = 50 })
 	if ok and type(id) == "number" then return end
 	lock.refused = lock.refused + 1
 	if lock.refused == 3 then log("the locks stay silent: " .. tostring(id)) end
@@ -958,14 +982,14 @@ lock.input = function()
 	lock.tilt = tilt
 	for i = 1, 4 do
 		local key, arrow, button = lock.KEYS[i], lock.ARROWS[i], ctl.CODE[i]
-		if vise.input.just_pressed(key) or vise.input.just_pressed(arrow) or ctl.hit(button) then hit = i end
+		if ctl.key(key) or ctl.key(arrow) or ctl.hit(button) then hit = i end
 		held[i] = held[i] or vise.input.is_down(key) or vise.input.is_down(arrow) or (ctl.pad and ctl.now[button]) or false
 	end
 	lock.last = hit or lock.last
 	local hold = lock.last ~= nil and held[lock.last] and lock.last or nil
 	for i = 1, 4 do hold = hold or (held[i] and i or nil) end
-	return { hit = hit, hold = hold, ok = vise.input.just_pressed(KEY.rotate) or vise.input.just_pressed("ENTER") or ctl.hit("A")
-		or (S.puzzle.phone and vise.input.just_pressed("SHIFT")) }
+	return { hit = hit, hold = hold, ok = ctl.key(KEY.rotate) or ctl.key(KEY.run) or ctl.hit("A")
+		or (S.puzzle.phone and ctl.key("SHIFT")) }
 end
 
 lock.run = function(dt)
@@ -979,8 +1003,8 @@ lock.run = function(dt)
 		done = Locks.step(p, input, dt)
 		for _, name in ipairs(p.sounds) do lock.sound(name) end
 	end
-	if done == nil and p.over == nil and (vise.input.just_pressed(KEY.abort) or vise.input.just_pressed(KEY.leave) or ctl.hit("B")
-		or (p.phone and vise.input.just_pressed("R"))) then done = "lost" end
+	if done == nil and p.over == nil and (ctl.key(KEY.abort) or ctl.key(KEY.leave) or ctl.hit("B")
+		or (p.phone and ctl.key("R"))) then done = "lost" end
 	if done == nil then return end
 	S.puzzle, ctl.after = nil, 0.3
 	if done == "won" then
@@ -3863,18 +3887,21 @@ local function usable(list, t)
 	return out
 end
 
-local function spend(h)
-	if S.charge < h.cost then
+-- price: what it costs this time, if that is not what it says.
+local function spend(h, price)
+	price = price or h.cost
+	if S.charge < price then
 		toast("Not enough charge", true)
 		return false
 	end
-	S.charge = S.charge - h.cost
+	S.charge = S.charge - price
 	return true
 end
 
 -- However it is used, every hack needs a moment before it can be used again: 3 seconds, or as long as its own "cool" says.
 local cool = { LEAST = 3 }
 cool.left = function(h) return math.max(0, math.ceil((S.cool[h.id or h.name] or 0) - S.clock)) end
+cool.share = function(h) return clamp(((S.cool[h.id or h.name] or 0) - S.clock) / math.max(cool.LEAST, h.cool or 0), 0, 1) end
 cool.start = function(h) S.cool[h.id or h.name] = S.clock + math.max(cool.LEAST, h.cool or 0) end
 cool.busy = function(h)
 	if cool.left(h) == 0 then return false end
@@ -3901,8 +3928,18 @@ end
 
 ---------------------------------------------------------------- the app: everything around you
 
--- The NEARBY page works on all that is within RADIUS of you, whichever way you look; while you fly the Kite, of the
--- Kite, and of the camera while you look through one. near.cars and near.people have what is there, nearest first, near.lists what each hack of the page would take.
+-- The app itself: its pages, buttons and looks.
+local can_app, App = pcall(require, "patchbay_app")
+if can_app and App.version ~= 1 then can_app, App = false, "lib/patchbay_app.luau is another version" end
+if not can_app then
+	log("no app: " .. tostring(App))
+	App = { make = function() end, fired = function() end, say = function() end, WAVE = 60 }
+end
+
+-- The NEARBY page works on all that is within near.reach of you, whichever way you look; while you fly the Kite, of the
+-- Kite, and of the camera while you look through one. The player sets how far it goes, up to RADIUS, and a small circle costs less. near.cars and near.people have what is there, nearest first, near.lists what each hack of the page would take.
+near.REACHES, near.reach = { 15, 25, 40, RADIUS }, RADIUS
+near.price = function(h) return math.max(1, math.ceil(h.cost * near.reach / RADIUS)) end
 near.look = function()
 	near.at = S.clock
 	local me = player()
@@ -3913,8 +3950,8 @@ near.look = function()
 	local reach, cars, people, seen = RADIUS, {}, {}, {}
 	local function off(ent)
 		local ex, ey = coords(ent)
-		if ex == nil then return reach + 1 end
-		return math.sqrt((ex - x) * (ex - x) + (ey - y) * (ey - y))
+		if ex == nil then return reach + 1, 0, 0 end
+		return math.sqrt((ex - x) * (ex - x) + (ey - y) * (ey - y)), ex - x, ey - y
 	end
 	for _, squad in ipairs(S.squads) do -- those you sent for keep their car
 		if squad.car ~= nil and squad.car.ent ~= nil then seen[squad.car.ent] = true end
@@ -3922,10 +3959,10 @@ near.look = function()
 	local function add(veh)
 		if veh == nil or seen[veh] then return end
 		seen[veh] = true
-		local dist = off(veh)
+		local dist, dx, dy = off(veh)
 		if dist > reach or wheel.yours(veh) then return end
 		local taken, driven = wheel.taken(veh)
-		table.insert(cars, { ent = veh, dist = dist, taken = taken, driven = driven })
+		table.insert(cars, { ent = veh, dist = dist, dx = dx, dy = dy, taken = taken, driven = driven })
 	end
 	local listed = area_cars(x, y, z)
 	for _, veh in ipairs(listed or {}) do add(veh) end
@@ -3940,9 +3977,9 @@ near.look = function()
 		end
 	end
 	for _, ped in ipairs(area_people(x, y, z) or {}) do
-		local dist = off(ped)
+		local dist, dx, dy = off(ped)
 		if dist <= reach and not near.dead(ped) and not is_sent(ped) then
-			table.insert(people, { ent = ped, dist = dist, info = near.who(ped) })
+			table.insert(people, { ent = ped, dist = dist, dx = dx, dy = dy, info = near.who(ped) })
 		end
 	end
 	local function closer(a, b) return a.dist < b.dist end
@@ -3952,7 +3989,7 @@ near.look = function()
 	for i, h in ipairs(near.HACKS) do
 		local list = {}
 		for _, it in ipairs(h.people and people or cars) do
-			if #list < h.most and (h.fits == nil or h.fits(it)) then table.insert(list, it) end
+			if #list < h.most and it.dist <= near.reach and (h.fits == nil or h.fits(it)) then table.insert(list, it) end
 		end
 		near.lists[i] = list
 	end
@@ -3964,23 +4001,43 @@ near.count = function(n, one, many)
 	return tostring(n) .. " " .. many
 end
 
--- Does something to every one of a list, and says how many it worked on.
+-- Does something to every one of a list, and says how many it worked on. The nearest is taken at once, which shows whether it works
+-- at all, the others as the wave gets to them: a second for the furthest. By then they may be gone, or somebody may have got in or out.
 near.each = function(list, fn, one, many, what)
-	local done = 0
+	local done, last = 0, 0
+	local function tell()
+		local line = near.count(done, one, many) .. " " .. what
+		toast(line)
+		App.say(line)
+	end
 	for _, it in ipairs(list) do
-		if fn(it) then done = done + 1 end
+		if done == 0 then
+			if fn(it) then done = 1 end
+		else
+			last = it.dist / App.WAVE
+			effect(last, nil, function()
+				if not exists(it.ent) then return end
+				if it.info == nil then
+					local taken, driven = wheel.taken(it.ent)
+					if taken ~= it.taken or driven ~= it.driven or it.ent == my_car() then return end
+				elseif near.dead(it.ent) then
+					return
+				end
+				if fn(it) then done = done + 1 end
+			end)
+		end
 	end
 	if done == 0 then
 		toast("That did not work", true)
 		return false
 	end
-	toast(near.count(done, one, many) .. " " .. what)
+	if last == 0 then tell() else effect(last + 0.1, nil, tell) end
 	return true
 end
 
 -- fits: which of the cars or people a hack is for; not those it is still at work on, so that pressing twice costs nothing. most: how many at once.
 near.HACKS = {
-	{ name = "Stall traffic", cost = 3, most = 20, none = "No cars to stall", fits = function(it) return it.taken and stalled[it.ent] == nil end,
+	{ name = "Stall traffic", icon = "stall", cost = 3, most = 20, none = "No cars to stall", fits = function(it) return it.taken and stalled[it.ent] == nil end,
 		text = function(n) return near.count(n, "car loses", "cars lose") .. " power for 20 s" end,
 		run = function(list)
 			return near.each(list, function(it)
@@ -3988,10 +4045,10 @@ near.HACKS = {
 				return true
 			end, "car", "cars", "stalled")
 		end },
-	{ name = "Accelerate traffic", cost = 4, trace = 25, most = 12, none = "No drivers to speed up", fits = function(it) return it.driven and wheel.jobs[it.ent] == nil end,
+	{ name = "Accelerate traffic", icon = "gas", cost = 4, trace = 25, most = 12, none = "No drivers to speed up", fits = function(it) return it.driven and wheel.jobs[it.ent] == nil end,
 		text = function(n) return near.count(n, "driver floors", "drivers floor") .. " it" end,
 		run = function(list) return near.each(list, function(it) return wheel.surge(it.ent) end, "driver", "drivers", "on the gas") end },
-	{ name = "Set off car alarms", cost = 2, most = 12, none = "No alarms to set off", fits = function(it) return S.clock - (near.rang[it.ent] or -99) > 10 end,
+	{ name = "Set off car alarms", icon = "alarm", cost = 2, most = 12, none = "No alarms to set off", fits = function(it) return S.clock - (near.rang[it.ent] or -99) > 10 end,
 		text = function(n) return near.count(n, "alarm goes", "alarms go") .. " off, people come to look" end,
 		run = function(list)
 			local busy = {}
@@ -4003,10 +4060,10 @@ near.HACKS = {
 				return wheel.distract(it.ent, busy)
 			end, "alarm", "alarms", "set off")
 		end },
-	{ name = "Unlock parked cars", cost = 2, most = 20, none = "No locked cars", fits = function(it) return not it.taken and not S.opened[it.ent] end,
+	{ name = "Unlock parked cars", icon = "unlock", cost = 2, most = 20, none = "No locked cars", fits = function(it) return not it.taken and not S.opened[it.ent] end,
 		text = function(n) return near.count(n, "parked car opens", "parked cars open") .. ", trackers wiped" end,
 		run = function(list) return near.each(list, function(it) return open_up(it.ent) end, "car", "cars", "unlocked") end },
-	{ name = "Siphon everyone", cost = 4, cool = 45, trace = 20, most = 30, people = true, none = "Nobody with money",
+	{ name = "Siphon everyone", icon = "siphon", cost = 4, cool = 45, trace = 20, most = 30, people = true, none = "Nobody with money",
 		fits = function(it) return it.info.bank > 0 and not it.info.drain end,
 		text = function(n, list)
 			local sum = 0
@@ -4018,7 +4075,7 @@ near.HACKS = {
 			for i, it in ipairs(list) do infos[i] = it.info end
 			return near.siphon(infos)
 		end },
-	{ name = "Distract everyone", cost = 2, most = 30, people = true, none = "Nobody to distract",
+	{ name = "Distract everyone", icon = "distract", cost = 2, most = 30, people = true, none = "Nobody to distract",
 		fits = function(it) -- people a mission needs are left alone
 			local ok, theirs = call("ENTITY::IS_ENTITY_A_MISSION_ENTITY", "h->b", it.ent)
 			return ok and theirs ~= true
@@ -4027,7 +4084,14 @@ near.HACKS = {
 		run = function(list) return near.each(list, function(it) return near.bother(it.ent) end, "person", "people", "distracted") end },
 }
 
-near.nothing = function(h) return h.none .. " within " .. tostring(RADIUS) .. " m" end
+near.nothing = function(h) return h.none .. " within " .. tostring(near.reach) .. " m" end
+
+near.stars = function()
+	local me = player()
+	if me == nil then return 0 end
+	local ok, stars = call("PLAYER::GET_PLAYER_WANTED_LEVEL", "h->i32", me)
+	return ok and type(stars) == "number" and stars or 0
+end
 
 local function end_jam()
 	if S.jammed ~= nil then
@@ -4036,14 +4100,14 @@ local function end_jam()
 	end
 end
 
--- off: why it is of no use at this moment, or nil.
+-- off: why it is of no use at this moment, or nil. state: how things stand, in a word, and as a bar from 0 to 1 if there is one.
 local TOOLS = {
-	{ name = "Lose the police", cost = 4, trace = 0, text = "clears your stars, police ignore you for 20 s", lock = function()
+	{ name = "Lose the police", icon = "police", cost = 4, trace = 0, text = "clears your stars, police ignore you for 20 s", state = function()
+		local stars = near.stars()
+		return stars > 0 and string.rep("*", stars) or S.jammed ~= nil and "HIDDEN" or "CLEAR"
+	end, lock = function()
 		-- The more stars, the harder.
-		local me = player()
-		local ok, stars = false, 0
-		if me ~= nil then ok, stars = call("PLAYER::GET_PLAYER_WANTED_LEVEL", "h->i32", me) end
-		if not ok or type(stars) ~= "number" then return 1 end
+		local stars = near.stars()
 		return stars >= 4 and 3 or stars == 3 and 2 or 1
 	end, run = function()
 		local me = player()
@@ -4055,7 +4119,10 @@ local TOOLS = {
 		end
 		return true
 	end },
-	{ name = "Blackout", cost = 3, lock = function() return math.random(1, 2) end, text = "far city lights off for 2 minutes, with lightning",
+	{ name = "Blackout", icon = "dark", cost = 3, state = function()
+		if S.dark == nil then return "LIGHTS ON" end
+		return "DARK", (S.dark - S.clock) / 120
+	end, lock = function() return math.random(1, 2) end, text = "far city lights off for 2 minutes, with lightning",
 		off = function() return S.dark ~= nil and "Dark for another " .. math.ceil(S.dark - S.clock) .. " s" or nil end, run = function()
 		if not call("GRAPHICS::DISABLE_LODLIGHTS", "b->", true) then return false end
 		S.dark = S.clock + 120
@@ -4068,7 +4135,7 @@ local TOOLS = {
 		end
 		return true
 	end },
-	{ name = "Recharge", cost = 0, trace = 0, text = "full charge for $150 from BuckMe",
+	{ name = "Recharge", icon = "power", cost = 0, trace = 0, verb = "BUY", state = function() return "$150", S.charge / CHARGE end, text = "full charge for $150 from BuckMe",
 		off = function() return S.charge > CHARGE - 0.5 and "Already full" or nil end, run = function()
 		if (buckme(0) or 0) < 150 or buckme(-150) == nil then
 			toast("You need $150 in BuckMe", true)
@@ -4099,7 +4166,8 @@ local function run_deck_hack(h, at)
 			return
 		end
 	end
-	if S.charge < h.cost then
+	local price = at ~= nil and near.price(h) or h.cost
+	if S.charge < price then
 		toast("Not enough charge", true)
 		return
 	end
@@ -4108,7 +4176,8 @@ local function run_deck_hack(h, at)
 		local list = at ~= nil and near.lists[at] or nil
 		if h.run(list) then
 			cool.start(h)
-			if free then toast("Fast work: no charge used") else spend(h) end
+			App.fired(list, at ~= nil and near.reach or 0)
+			if free then toast("Fast work: no charge used") else spend(h, price) end
 			if not free then add_trace(h.trace or 12) end
 		end
 	end
@@ -4125,108 +4194,7 @@ local function run_deck_hack(h, at)
 	claim(on_phone)
 end
 
-local PAGES = { "NEARBY", "TOOLS", "SETTINGS" }
-
--- flip: shown the other way round. FIXES are behind "More", for when something does not work.
-local SETTINGS = {
-	{ key = "trace_on", name = "Police trace", note = "hacks can get you wanted" },
-	{ key = "radio", name = "Radio calls", note = "police voices" },
-	{ key = "panel", name = "App on the phone", flip = true, note = "off: on the screen instead" },
-	{ key = "experimental", name = "Experimental", note = "untested, may close the game" },
-}
-local FIXES = {
-	{ key = "cars", name = "Car search", note = "off: only cars with a driver" },
-	{ key = "cuffs", name = "Handcuffs", note = "off by itself if it fails" },
-	{ key = "phone_screen", name = "Phone's own screen", note = "off: the app is drawn over the phone" },
-	{ key = "text_mode", name = "Text mode", note = "subtitles only" },
-}
-
--- The whole of the scanner in one line, for the keyboard or the controller, whichever is in use.
-ctl.help = function()
-	if ctl.pad then
-		return "Scan: " .. ctl.scan_names() .. ". Aim, D-pad picks, " .. ctl.name("A") .. " runs, " .. ctl.name("B") .. " closes."
-	end
-	return "Scan: " .. (save.tap_scan and "tap" or "hold") .. " Z. Aim, arrows pick, Enter or a number runs, T next."
-end
-
 local tip -- set further down
-
-local function deck_rows()
-	local rows = {}
-	if S.page == 1 then
-		for i, h in ipairs(near.HACKS) do
-			local list = near.lists[i] or {}
-			local wait = cool.left(h)
-			table.insert(rows, { name = h.name, cost = h.cost, none = #list == 0 or wait > 0, wait = wait,
-				note = wait > 0 and "Ready in " .. wait .. " s" or #list > 0 and h.text(#list, list) or near.nothing(h),
-				act = function() run_deck_hack(h, i) end })
-		end
-	elseif S.page == 2 then
-		for _, h in ipairs(TOOLS) do
-			local why = h.off ~= nil and h.off() or nil
-			local wait = cool.left(h)
-			if why == nil and wait > 0 then why = "Ready in " .. wait .. " s" end
-			table.insert(rows, { name = h.name, note = why or h.text, none = why ~= nil, wait = wait, cost = h.cost, act = function() run_deck_hack(h) end })
-		end
-		if can_see then
-			local h, many, first = near.CAMERAS, near.first_cam()
-			local idle = cool.left(h)
-			table.insert(rows, { name = h.name, cost = h.cost, wait = idle, none = idle > 0 or first == nil,
-				note = idle > 0 and "Ready in " .. idle .. " s" or many > 0 and near.count(many, "camera", "cameras") .. " around you. From one you can jump to the next"
-					or first ~= nil and "none seen yet: aim the scanner at one. Starts in the nearest car" or "No camera or car within " .. tostring(RADIUS) .. " m",
-				act = function()
-					if cool.busy(h) or first == nil then return end
-					if S.charge < h.cost then
-						toast("Not enough charge", true)
-						return
-					end
-					close_deck()
-					if not Cams.open(first) then return end
-					cool.start(h)
-					spend(h)
-					add_trace(h.trace)
-				end })
-		end
-		local wait = math.max(0, math.ceil(kite.ready_at - S.clock))
-		table.insert(rows, { name = "Kite", none = wait > 0, wait = wait,
-			note = wait > 0 and "Ready in " .. wait .. " s" or "a drone: fly it, leave it hanging, hack from the air", act = function()
-			close_deck()
-			toggle_kite()
-		end })
-		if kite.jammer ~= nil then table.insert(rows, kite.jammer.row(cool.left(kite.jammer.hack))) end
-	else
-		if not S.more then
-			table.insert(rows, { name = "Controls", note = ctl.help(), act = function() tip(ctl.help(), 9) end })
-		end
-		for _, o in ipairs(S.more and FIXES or SETTINGS) do
-			local on = save[o.key]
-			if o.flip then on = not on end
-			table.insert(rows, { name = o.name .. " " .. (on and "ON" or "off"), note = o.note, act = function()
-				save[o.key] = not save[o.key]
-				if o.key == "cuffs" then save.cuff_state = "" end -- switched on again: a fresh try
-				write_save()
-			end })
-		end
-		if not S.more then
-			-- One line for both ways to play: it is about whichever you hold.
-			local way = save.tap_scan and "tap Z" or "hold Z"
-			if ctl.pad then way = ctl.scan_name(ctl.way()) end
-			local also = "LB + D-pad left always works"
-			if ctl.sony then also = "L1 + D-pad left always works" end
-			table.insert(rows, { name = "Scan: " .. way, note = ctl.pad and also or "how to open the scanner", act = function()
-				if ctl.pad then save.pad_scan = save.pad_scan % #ctl.WAYS + 1 else save.tap_scan = not save.tap_scan end
-				write_save()
-				local now = ctl.pad and ctl.scan_names() or (save.tap_scan and "tap Z" or "hold Z")
-				toast("Scanner: " .. now)
-				ctl.note("the scanner is now opened with " .. now)
-			end })
-		end
-		table.insert(rows, { name = S.more and "Back" or "More", note = S.more and "to the settings" or "if something does not work", act = function()
-			S.more, S.row = not S.more, 1
-		end })
-	end
-	return rows
-end
 
 local function phone_api()
 	if type(vise.gameui) ~= "table" or type(vise.gameui.phone) ~= "table" then return nil end
@@ -4240,6 +4208,17 @@ local function phone_open()
 	if api == nil then return false end
 	local ok, open = pcall(api.is_open)
 	return ok and open == true
+end
+
+-- Picked in the pause menu: that is closed, as VISE does it, and the page for keys and buttons comes up by itself. Runs again as soon as scripts do.
+ctl.open_door = function()
+	Keys.door = nil
+	if S.puzzle ~= nil then return end
+	if wheel.guarded("close_state", "the pause menu can be closed") then call("UIAPPS::_CLOSE_ALL_UIAPPS", "->b") end
+	if S.deck then ctl.close_app() end
+	ctl.open_app(false)
+	Keys.open(true)
+	ctl.note("keys and buttons opened from the pause menu")
 end
 
 -- Tells VISE that something is shown over the phone's home screen, so other apps keep off it.
@@ -4272,6 +4251,10 @@ tile.hold = function()
 end
 
 local function open_deck(from_phone)
+	if not can_app then
+		toast("No app: copy the whole lib folder", true)
+		return
+	end
 	S.deck, S.row, S.from_phone, S.deck_at, S.by_pad = true, 1, from_phone, S.clock, ctl.pad
 	S.more, ctl.scan = false, false
 	near.look()
@@ -4282,44 +4265,11 @@ end
 close_deck = function()
 	if S.deck then ctl.note("app closed") end
 	claim(false)
-	S.deck, S.from_phone, ctl.after = false, false, 0.3
+	S.deck, S.from_phone, ctl.after, Keys.page = false, false, 0.3, nil
 end
 
--- also: the key the phone itself uses for the same thing (Shift selects, R leaves).
-local function pressed(key, button, also)
-	return vise.input.just_pressed(key) or ctl.again(button)
-		or (also ~= nil and vise.input.just_pressed(also))
-end
-
-local function run_deck()
-	-- The press that opened it must not also pick the first row, hence the short wait.
-	local phone = S.from_phone
-	if (phone or S.by_pad) and S.clock - S.deck_at < 0.35 then return end
-	if (phone and not phone_open()) or vise.input.just_pressed("BACKSPACE") or ctl.hit("B")
-		or (phone and vise.input.just_pressed("R")) then
-		close_deck()
-		return
-	end
-	local turn = 0
-	if vise.input.just_pressed(KEY.page_prev) or pressed("LEFT", "DPAD_LEFT") or ctl.hit("LB") then turn = -1 end
-	if vise.input.just_pressed(KEY.page_next) or pressed("RIGHT", "DPAD_RIGHT") or ctl.hit("RB") then turn = 1 end
-	if turn ~= 0 then S.page, S.row, S.more = (S.page - 1 + turn) % #PAGES + 1, 1, false end
-	-- Often while the people are still being gone through, then now and then.
-	if S.page == 1 and S.clock - near.at >= (folk.i ~= nil and 0.05 or 0.2) then near.look() end
-	if S.page == 2 then near.cams() end
-	local rows = deck_rows()
-	S.row = clamp(S.row, 1, #rows)
-	if pressed("UP", "DPAD_UP") then S.row = (S.row - 2) % #rows + 1 end
-	if pressed("DOWN", "DPAD_DOWN") then S.row = S.row % #rows + 1 end
-	for i, row in ipairs(rows) do
-		if vise.input.just_pressed(DIGITS[i]) then
-			S.row = i
-			row.act()
-			return
-		end
-	end
-	if vise.input.just_pressed("ENTER") or ctl.hit("A") or (phone and vise.input.just_pressed("SHIFT")) then rows[S.row].act() end
-end
+ctl.open_app, ctl.close_app, ctl.sound = open_deck, close_deck, function(name, loud) lock.sound(name, loud) end
+local function pressed(key, button) return ctl.key(key) or ctl.again(button) end
 
 ---------------------------------------------------------------- the tile on the phone
 
@@ -4510,7 +4460,7 @@ local function run_scan(dt)
 	end
 	if #S.targets == 0 then return end
 	local step = 0
-	if vise.input.just_pressed(KEY.next_target) or pressed("RIGHT", "DPAD_RIGHT") then step = 1 end
+	if ctl.key(KEY.next_target) or pressed("RIGHT", "DPAD_RIGHT") then step = 1 end
 	if pressed("LEFT", "DPAD_LEFT") then step = -1 end
 	if step ~= 0 then
 		local at = 1
@@ -4537,9 +4487,9 @@ local function run_scan(dt)
 	end
 	local run = nil
 	for i in ipairs(list) do
-		if vise.input.just_pressed(DIGITS[i]) then run = i end
+		if ctl.key(DIGITS[i]) then run = i end
 	end
-	if vise.input.just_pressed("ENTER") or ctl.hit("A") then run = ctl.row end
+	if ctl.key(KEY.run) or ctl.hit("A") then run = ctl.row end
 	if run ~= nil then
 		ctl.row, ctl.pick = run, list[run].id
 		hack_target(t, list[run])
@@ -4560,7 +4510,7 @@ ctl.run_scanner = function()
 		return
 	end
 	if ctl.scan and ctl.pad and ctl.hit("X") and kite.state == "hover" then return kite.jam() end
-	if ctl.scan_pressed() or (save.tap_scan and vise.input.just_pressed(KEY.scan)) then
+	if ctl.scan_pressed() or (save.tap_scan and ctl.key(KEY.scan)) then
 		if phone_open() then
 			-- With only the d-pad set as the button, that is the player leafing through the phone.
 			if not S.deck and (ctl.now.LB or ctl.now.RB or ctl.now.LS) then toast("Put your phone away to scan", true) end
@@ -4574,7 +4524,7 @@ end
 -- Keeps the game from acting on the buttons too, and for a moment after, until they are let go.
 ctl.quiet = function(dt)
 	ctl.after = math.max(0, ctl.after - dt)
-	local held, phone = ctl.now.A or ctl.now.B or ctl.now.Y or ctl.now.LB, phone_open()
+	local held, phone = ctl.down("A") or ctl.down("B") or ctl.down("Y") or ctl.waiting(), phone_open()
 	if phone then
 		-- A press the app has used must not reach the home screen either when the app closes under it.
 		for _, b in ipairs(ctl.BUTTONS) do held = held or ctl.now[b] end
@@ -4586,8 +4536,8 @@ ctl.quiet = function(dt)
 	if ctl.calm then
 		ctl.block(ctl.QUIET)
 		if phone then ctl.block(ctl.PHONE) end
-		if S.mode ~= nil or S.puzzle ~= nil then ctl.block(ctl.STILL) end
-	elseif ctl.now.LB then
+		if S.mode ~= nil or S.puzzle ~= nil or Keys.page ~= nil then ctl.block(ctl.STILL) end
+	elseif ctl.waiting() then
 		ctl.block({ 0x4CF871D0, 0x22E0F7E7, 0x9785CE13 }) -- LB + D-pad is ours: not the phone, not the radio
 	end
 end
@@ -4989,7 +4939,7 @@ end
 kite.let_go = function()
 	if kite.state ~= "fly" then return end
 	kite.state, kite.x, kite.y, kite.z, kite.yaw, kite.far = "hover", S.cx, S.cy, S.cz, S.yaw, 0
-	toast("The Kite stays there. " .. (ctl.pad and ctl.name("Y") .. " in the scanner" or KEY.kite) .. " takes you back")
+	toast("The Kite stays there. " .. (ctl.pad and ctl.name("Y") .. " in the scanner" or ctl.say("kite")) .. " takes you back")
 end
 
 -- Packed up: nothing left behind, no waiting.
@@ -5224,14 +5174,8 @@ local function build_view()
 	end
 
 	if S.deck then
-		v.deck = { page = PAGES[S.page], at = S.page, row = S.row, phone = S.from_phone, rows = deck_rows() }
-		for _, row in ipairs(v.deck.rows) do
-			local short = row.cost ~= nil and S.charge < row.cost
-			row.ready = not row.none and not short
-			if short and not row.none then row.note = row.note .. ". Needs " .. row.cost .. " charge" end
-		end
+		v.deck = App.view()
 		if S.page == 1 then
-			v.deck.head = "within " .. tostring(RADIUS) .. " m: " .. near.count(#near.cars, "car", "cars") .. ", " .. near.count(#near.people, "person", "people")
 			-- The ones the picked hack would take are marked in the picture.
 			for i, it in ipairs(near.lists[S.row] or {}) do
 				local x, y, z = coords(it.ent)
@@ -5286,7 +5230,7 @@ local function text_line(v)
 		return line .. "   [charge " .. math.floor(v.charge) .. "]   " .. ctl.hint()
 	end
 	for i, row in ipairs(rows) do line = line .. "  " .. i .. " " .. row.name end
-	if v.deck ~= nil then line = line .. "  (O P page)" end
+	if v.deck ~= nil then line = line .. "  (" .. ctl.say("page_prev") .. " " .. ctl.say("page_next") .. " page)" end
 	return line .. "  [charge " .. math.floor(v.charge) .. "]"
 end
 
@@ -5306,7 +5250,8 @@ local function run_text(dt)
 	end
 	if not hud.greeted and S.clock > 3 then
 		hud.greeted = true
-		if not tip("Patchbay ready. " .. (ctl.there and ctl.scan_names() .. " or " or "") .. (save.tap_scan and "Tap Z" or "Hold Z")
+		Keys.show()
+		if not tip("Patchbay ready. " .. (ctl.there and ctl.scan_names() .. " or " or "") .. (save.tap_scan and "Tap " or "Hold ") .. ctl.say("scan")
 			.. " to scan people and cars. The app is on your phone.", 9) then log("the game refused the welcome tip") end
 	end
 	for _, t in ipairs(S.toasts) do
@@ -5346,9 +5291,23 @@ local function rect(x, y, w, h, c, a)
 	Draw.rect(x, y, w, h, { c[1], c[2], c[3], a or 1 })
 end
 
+-- On a PlayStation controller the names of its four buttons become their signs, where the letters are our own.
+local signs, signs_many = {}, 0
+local function signed(value)
+	if not ctl.sony or FONT.key == nil or FONT.SIGNS == nil then return value end
+	local out = signs[value]
+	if out == nil then
+		out = value
+		for name, code in pairs(FONT.SIGNS) do out = string.gsub(out, name, string.char(code)) end
+		if signs_many > 300 then signs, signs_many = {}, 0 end
+		signs[value], signs_many = out, signs_many + 1
+	end
+	return out
+end
+
 -- How wide a line comes out. size is in the units of the game's font: 20 makes dots of 2.
 local function wide(value, size)
-	return #value * (size or 20) * 0.6
+	return #signed(value) * (size or 20) * 0.6
 end
 
 -- Writes a line, or several within wrap. Returns the height used.
@@ -5360,6 +5319,7 @@ local function text(x, y, value, c, a, size, wrap)
 		Draw.text(value, x, y, { size = size, color = ink, wrap = wrap })
 		return size * 1.3 * (wrap ~= nil and math.ceil(wide(value, size) / wrap) or 1)
 	end
+	value = signed(value)
 	local dot, step = size / 10, size * 0.6
 	local lines = { value }
 	if wrap ~= nil and wide(value, size) > wrap then
@@ -5375,15 +5335,17 @@ local function text(x, y, value, c, a, size, wrap)
 		end
 		table.insert(lines, line)
 	end
-	local across, down = FONT.COLS * 8, 6 * 10
+	local across, down = FONT.COLS * 8, (FONT.ROWS or 6) * 10
 	for n, line in ipairs(lines) do
 		local top = y + (n - 1) * size * 1.15
 		for i = 1, #line do
 			local code = string.byte(line, i)
 			if code ~= 32 then
-				if code < 33 or code > 126 then code = 63 end
+				if code < 33 or code > (FONT.LAST or 126) then code = 63 end
 				local gx, gy = (code - 32) % FONT.COLS * 8, math.floor((code - 32) / FONT.COLS) * 10
-				Draw.image(FONT, x + (i - 1) * step - dot, top - dot, 7 * dot, 9 * dot, ink,
+				-- The signs of a PlayStation controller are drawn larger, or a cross would pass for an x. They sit three rows below the top.
+				local k = code > 126 and 1.5 or 1
+				Draw.image(FONT, x + (i - 1) * step - dot - 3.5 * dot * (k - 1), top - dot - 4.5 * dot * (k - 1), 7 * dot * k, 9 * dot * k, ink,
 					{ gx / across, gy / down, (gx + 7) / across, (gy + 9) / down })
 			end
 		end
@@ -5653,7 +5615,8 @@ else
 	Screen = { fails = 2, tend = function() end, leave = function() end, hold = function() end }
 end
 
--- Runs paint(), which draws in the flat layout, and puts what it drew on the phone.
+-- Runs paint(), which draws in the flat layout, and puts what it drew on the phone. paint is told true if that goes over the picture,
+-- where every big piece has to be cut into strips and there is less room for the rest.
 local function draw_on_phone(w, h, paint)
 	local kit = Draw.state
 	if kit.skipped then
@@ -5664,14 +5627,15 @@ local function draw_on_phone(w, h, paint)
 	local backend = kit.backend
 	kit.backend = "record"
 	for i = #kit.record, 1, -1 do kit.record[i] = nil end
-	local ok, why = pcall(paint)
+	local ent = held_phone()
+	local own = ent ~= nil and save.phone_screen and Screen.fails < 2
+	local ok, why = pcall(paint, not own)
 	kit.backend = backend
 	if not ok then
 		log("app drawing failed: " .. tostring(why))
 		return
 	end
-	local ent = held_phone()
-	if ent ~= nil and save.phone_screen and Screen.fails < 2 then
+	if own then
 		if Screen.take(ent) then Screen.draw(ent, kit.record) end -- else the last surface is still being given back
 		if Screen.fails < 2 then return end
 	end
@@ -5681,7 +5645,7 @@ local function draw_on_phone(w, h, paint)
 		-- The game turns pieces anticlockwise, screen angles run clockwise: hence the minus below.
 		-- The display leans, so big flat pieces go down as thin strips that follow its edges.
 		local strips, over = 1, 0
-		if p[1] == "rect" and ph > 18 and pw > 40 then strips = math.ceil(ph / 16) end
+		if p[1] == "rect" and ph > 18 and pw > 40 then strips = math.ceil(ph / 24) end
 		if strips > 1 and p[9] > 0.98 then over = 1 end
 		for i = 1, strips do
 			local v = (py + (i - 0.5) * ph / strips) / APP_H
@@ -5730,20 +5694,6 @@ local function draw_shell(v, x, y, where)
 	caret(x + 18 + wide(line, 19), y + 41, 19, C.back)
 end
 
-local function draw_app(v, x, y)
-	local d = v.deck
-	draw_shell(v, x, y, string.lower(d.page))
-	for i = 1, #PAGES do
-		rect(x + 14 + (i - 1) * (APP_W - 28) / #PAGES, y + 74, (APP_W - 28) / #PAGES - 6, 3, C.hot, i == d.at and 1 or 0.22)
-	end
-	if d.head ~= nil then text(x + 14, y + 90, d.head, C.text, 0.8, 15) end
-	draw_rows(x, y + (d.head ~= nil and 146 or 120), APP_W, math.min(40, math.floor(320 / #d.rows)), d.rows, d.row, 19)
-	rect(x + 14, y + APP_H - 122, APP_W - 28, 1, C.hot, 0.5)
-	text(x + 14, y + APP_H - 108, v.money, C.text, 0.8, 17)
-	local row = d.rows[d.row]
-	if row ~= nil and row.note ~= nil then text(x + 14, y + APP_H - 80, "# " .. row.note, C.text, 0.8, 16, APP_W - 28) end
-end
-
 -- A lock, laid out like a page of the app: its board is 280 wide. On the screen itself it is a window, a third larger.
 lock.draw = function(v, w, h)
 	local p, k, x, y = v.puzzle.p, 1, 0, 0
@@ -5757,7 +5707,7 @@ lock.draw = function(v, w, h)
 	Locks.page(p, { hot = C.hot, ink = C.text, bad = C.bad, back = C.back, wide = wide,
 		rect = function(px, py, pw, ph, c, a) rect(x + px * k, y + py * k, pw * k, ph * k, c, a) end,
 		text = function(px, py, value, c, a, size, wrap) text(x + px * k, y + py * k, value, c, a, size * k, wrap ~= nil and wrap * k or nil) end },
-		Locks.help(p, ctl.pad, ctl.name("A"), ctl.name("B")))
+		Locks.help(p, ctl.pad, ctl.pad and ctl.name("A") or ctl.say("run"), ctl.pad and ctl.name("B") or ctl.say("abort")))
 end
 
 -- The library assumes a 16:9 screen until it is told the real size.
@@ -5785,6 +5735,10 @@ local function draw_all(dt)
 			hud.warmed = hud.warmed + 1
 			rect(0, 0, 2, 2, C.back, 0.02)
 		end
+		Draw.end_frame()
+		return
+	end
+	if not hud.text and Keys.page ~= nil and not S.from_phone and Keys.full ~= nil and Keys.full(Draw) then
 		Draw.end_frame()
 		return
 	end
@@ -5821,9 +5775,9 @@ local function draw_all(dt)
 			elseif v.puzzle ~= nil then
 				lock.draw(v, w, h)
 			elseif v.deck ~= nil and on_phone then
-				draw_on_phone(w, h, function() draw_app(v, 0, 0) end)
+				draw_on_phone(w, h, function(lean) App.draw(v, 0, 0, lean) end)
 			elseif v.deck ~= nil then
-				draw_app(v, w - APP_W - 60, h - APP_H - 40)
+				App.draw(v, w - APP_W - 60, h - APP_H - 40)
 			elseif v.card ~= nil then
 				draw_card(v.card, w, box_x, box_y)
 			elseif S.scanning then
@@ -5833,7 +5787,7 @@ local function draw_all(dt)
 			end
 			if v.mode == "cctv" and Cams.now ~= nil and not on_phone and v.puzzle == nil then
 				Cams.draw({ rect = rect, strip = strip, wide = wide, hot = C.hot, ink = C.text, bad = C.bad, back = C.back, time = phone_time(),
-					jump = ctl.pad and ctl.name("A") or "Enter" }, w, h, v.card ~= nil or v.deck ~= nil)
+					jump = ctl.pad and ctl.name("A") or ctl.say("run") }, w, h, v.card ~= nil or v.deck ~= nil)
 			end
 			if v.mode == "kite" and kite.state == "broken" then
 				-- The picture breaks up.
@@ -5882,8 +5836,38 @@ if can_see then
 			local _, _, z = coords(player())
 			return z ~= nil and area_cars(x, y, z) or {}
 		end,
-		press = function() return vise.input.just_pressed("ENTER") or ctl.hit("A") end,
+		press = function() return ctl.key(KEY.run) or ctl.hit("A") end,
 		zoom = function() return clamp(axis(KEY.back, KEY.fwd) + ctl.stick("RT") - ctl.stick("LT"), -1, 1) end })
+end
+
+ctl.plain, ctl.text = function() return hud.text == true end, text
+if can_app then
+	App.start({ S = S, near = near, save = save, ctl = ctl, cool = cool, kite = kite, TOOLS = TOOLS, KEY = KEY, DIGITS = DIGITS, RADIUS = RADIUS, C = C, can_see = can_see,
+		rect = rect, text = text, wide = wide, caret = caret, decode = decode, time = phone_time, image = drawable and Draw.image or nil,
+		pictures = function(p) return p.key ~= nil and Draw.backend() ~= "overlay" end,
+		sound = lock.sound, toast = toast, write_save = write_save, Keys = Keys, plain = function() return ctl.plain() or not can_set end, run = run_deck_hack, close = close_deck, phone_open = phone_open,
+		tip = function(value, seconds) tip(value, seconds) end,
+		counting = function() return folk.i ~= nil end,
+		yaw = function()
+			local _, _, _, _, yaw = eye()
+			return yaw or 0
+		end,
+		launch = function()
+			close_deck()
+			toggle_kite()
+		end,
+		look = function(h, cam)
+			if cool.busy(h) or cam == nil then return end
+			if S.charge < h.cost then
+				toast("Not enough charge", true)
+				return
+			end
+			close_deck()
+			if not Cams.open(cam) then return end
+			cool.start(h)
+			spend(h)
+			add_trace(h.trace)
+		end })
 end
 
 do
@@ -5956,6 +5940,35 @@ local function timed(name, part, dt)
 	end
 end
 
+-- What the buttons and keys do while no lock and no page for keys is open.
+ctl.run_buttons = function(dt)
+	if ctl.key(KEY.deck) or ctl.app_pressed() then
+		ctl.after = 0.3
+		if S.deck then
+			close_deck()
+		elseif phone_open() then
+			open_deck(true)
+		elseif hud.text or save.panel then
+			open_deck(false)
+		else
+			toast("Take out your phone to open Patchbay")
+		end
+	end
+	if ctl.key(KEY.kite) then toggle_kite() end
+	if ctl.key(KEY.jam) and (S.mode == "kite" or (S.scanning and kite.state == "hover")) and not S.deck then kite.jam() end
+	ctl.run_scanner()
+	local was = S.scanning
+	S.scanning = (ctl.scan or (vise.input.is_down(KEY.scan) and not save.tap_scan)) and not S.deck
+	if S.scanning and not was then ctl.note("scanner opened") end
+	if S.deck then
+		App.run()
+	elseif S.scanning then
+		timed("scan", run_scan, dt)
+	else
+		S.targets, S.picked, S.scan_timer = {}, nil, 0
+	end
+end
+
 vise.on_tick(function(dt)
 	if not vise.native.available() or player() == nil then return end
 	dt = clamp(dt, 0, 0.1)
@@ -5996,30 +6009,12 @@ vise.on_tick(function(dt)
 	else
 		run_camera(dt)
 		timed("phone tile", run_tile, dt)
-		if vise.input.just_pressed(KEY.deck) or ctl.app_pressed() then
-			ctl.after = 0.3
-			if S.deck then
-				close_deck()
-			elseif phone_open() then
-				open_deck(true)
-			elseif hud.text or save.panel then
-				open_deck(false)
-			else
-				toast("Take out your phone to open Patchbay")
-			end
-		end
-		if vise.input.just_pressed(KEY.kite) then toggle_kite() end
-		if vise.input.just_pressed(KEY.jam) and (S.mode == "kite" or (S.scanning and kite.state == "hover")) and not S.deck then kite.jam() end
-		ctl.run_scanner()
-		local was = S.scanning
-		S.scanning = (ctl.scan or (vise.input.is_down(KEY.scan) and not save.tap_scan)) and not S.deck
-		if S.scanning and not was then ctl.note("scanner opened") end
-		if S.deck then
-			run_deck()
-		elseif S.scanning then
-			timed("scan", run_scan, dt)
+		if Keys.door and can_app then ctl.open_door() end
+		if Keys.page ~= nil then
+			S.scanning, ctl.scan = false, false -- all presses are for the page: one of them may be the new key
+			App.run()
 		else
-			S.targets, S.picked, S.scan_timer = {}, nil, 0
+			ctl.run_buttons(dt)
 		end
 	end
 	S.money_at = (S.money_at or 0) - dt
@@ -6037,9 +6032,11 @@ vise.on_tick(function(dt)
 	kite.run(dt)
 	if kite.jammer ~= nil then kite.jammer.run(S.clock) end
 	Cams.tend(dt)
+	Keys.tend()
 	tile.hold()
 	ctl.quiet(dt)
 	FONT.make(S.clock, log)
+	if FONT.key ~= nil or FONT.make == nil or (FONT.fails or 3) >= 3 then App.make(S.clock, log) end
 	build_view()
 	timed("drawing", draw_all, dt)
 	Screen.tend()
@@ -6048,7 +6045,7 @@ end)
 
 vise.on_unload(function(reason)
 	-- A proper end of the session: whatever was being tried did no harm.
-	for _, key in ipairs({ "roam_state", "alarm_state", "code_state", "disarm_state", "safe_state", "atm_state", "screen_state" }) do
+	for _, key in ipairs({ "roam_state", "alarm_state", "code_state", "disarm_state", "safe_state", "atm_state", "close_state", "screen_state" }) do
 		if save[key] == "?" then save[key] = "" end
 	end
 	if save.cuff_state == "a?" or save.cuff_state == "b?" then save.cuff_state = string.sub(save.cuff_state, 1, 1) end
@@ -6069,6 +6066,7 @@ vise.on_unload(function(reason)
 	if hud.line ~= "" then pcall(vise.subtitle.clear) end
 	kite.scrap()
 	close_deck()
+	Keys.leave()
 	for i = #S.squads, 1, -1 do dismiss(i) end
 	wheel.clean()
 	if cast ~= nil then run_leaving(true) end
@@ -6080,11 +6078,13 @@ vise.on_unload(function(reason)
 	if tile.id ~= nil then pcall(phone_api().app_remove, tile.id) end
 	if tile.key ~= nil then pcall(vise.gameui.picture_release, tile.key) end
 	if FONT.key ~= nil then pcall(vise.gameui.picture_release, FONT.key) end
+	if App.key ~= nil then pcall(vise.gameui.picture_release, App.key) end
 	S.effects = {}
 end)
 
 load_save()
-for key, what in pairs({ alarm_state = "a car alarm was tried", code_state = "a shop was looked for", disarm_state = "an alarm was switched off", safe_state = "a safe was opened", atm_state = "people ran to a cash machine", roam_state = "drivers were sent on their way" }) do
+Keys.load()
+for key, what in pairs({ alarm_state = "a car alarm was tried", code_state = "a shop was looked for", disarm_state = "an alarm was switched off", safe_state = "a safe was opened", atm_state = "people ran to a cash machine", close_state = "the pause menu was closed", roam_state = "drivers were sent on their way" }) do
 	if save[key] == "?" then
 		save[key] = "none"
 		log("the game went down while " .. what .. ", so that stays off")
@@ -6098,4 +6098,4 @@ if save.screen_state == "?" then
 	write_save()
 end
 S.charge = CHARGE
-log("0.65.3 loaded; " .. (save.tap_scan and "tap" or "hold") .. " Z or press " .. ctl.scan_names() .. " to scan, open the app on the phone")
+log("0.69.0 loaded; " .. (save.tap_scan and "tap " or "hold ") .. ctl.say("scan") .. " or press " .. ctl.scan_names() .. " to scan, open the app on the phone")

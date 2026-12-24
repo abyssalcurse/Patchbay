@@ -3,8 +3,8 @@
 | Folder | What is in it |
 |---|---|
 | `patchbay.luau`, `lib/` | The mod, a VISE Luau script. It is written in the part of Luau that plain Lua also accepts, so that the tests can run it. `patchbay.luau` has to stay under the 262,144 bytes VISE takes |
-| `patchbay_sounds/` | Sounds, made by `tools/make_sounds.js` (radio) and `tools/make_lock_sounds.js` (locks) |
-| `panel/` | The plugin for shops' alarms and for several controllers, in C++. `build.ps1` builds and tests it with the Microsoft C++ build tools |
+| `patchbay_sounds/` | Sounds, made by `tools/make_sounds.js` (radio) and `tools/make_lock_sounds.js` (locks and app) |
+| `panel/` | The plugin for shops' alarms, for several controllers and for the page in the pause menu, in C++. `build.ps1` builds and tests it with the Microsoft C++ build tools |
 | `tests/` | A small fake city the mod runs in |
 
 Tests, with Node.js, no game needed:
