@@ -236,7 +236,7 @@ Jammer.hint = function(ctl, mode, riding, hangs)
 	local A, B, LT, RT = ctl.name("A"), ctl.name("B"), ctl.name("LT"), ctl.name("RT")
 	if ctl.pad then
 		if mode == "kite" then
-			return "KITE   Sticks fly   " .. LT .. " " .. RT .. " height   " .. A .. " jammer   " .. B .. " leave it there   " .. ctl.name("Y") .. " pack up   " .. ctl.name("X") .. " picture"
+			return "KITE   Sticks fly   " .. LT .. " " .. RT .. " height   " .. ctl.name("DPAD_RIGHT") .. " tag   " .. A .. " jammer   " .. B .. " leave it there   " .. ctl.name("Y") .. " pack up   " .. ctl.name("X") .. " picture"
 		end
 		if mode == "drive" and riding then return "RIDING ALONG   " .. RT .. " take over   " .. B .. " leave" end
 		if mode == "drive" then return "REMOTE DRIVE   " .. RT .. " go   " .. LT .. " brake   " .. B .. " let go" end
@@ -247,7 +247,7 @@ Jammer.hint = function(ctl, mode, riding, hangs)
 	end
 	local say, move, look, leave = ctl.say, ctl.four("fwd", "left", "back", "right"), ctl.four("look_up", "look_left", "look_down", "look_right"), ctl.say("leave") .. " leave"
 	if mode == "kite" then
-		return "KITE   " .. move .. " fly   " .. say("up") .. " " .. say("down") .. " height   " .. look .. " look   " .. say("jam") .. " jammer   " .. leave .. " it there   " .. say("kite") .. " pack up   " .. say("picture") .. " picture"
+		return "KITE   " .. move .. " fly   " .. say("up") .. " " .. say("down") .. " height   " .. look .. " look   " .. say("next_target") .. " tag   " .. say("jam") .. " jammer   " .. leave .. " it there   " .. say("kite") .. " pack up   " .. say("picture") .. " picture"
 	end
 	if mode == "drive" and riding then return "RIDING ALONG   " .. say("fwd") .. " take over   " .. leave end
 	if mode == "drive" then return "REMOTE DRIVE   " .. move .. " drive   " .. say("leave") .. " let go" end

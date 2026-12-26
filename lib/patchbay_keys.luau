@@ -1,5 +1,7 @@
 -- PATCHBAY keys: which key and which button does what, and what they are called on the screen. This file belongs in scripts/lib. Original code.
 --
+-- How loud the mod's sounds are is on that page too, but only on the one in the pause menu: see the end of this file.
+--
 -- They are changed in the pause menu, on the page behind the line "Patchbay", or in the app: SETTINGS, Controls. No script runs while the game is paused, so the
 -- page in the pause menu belongs to patchbay-panel.asi (2.12, panel/keys_page.hpp): it gets the list below as patchbay.list and sends back what was changed as
 -- patchbay.binds, which arrives as soon as the game goes on. The page of the app is all in here, and it also comes up, once the pause menu is closed, where the
@@ -9,7 +11,7 @@
 -- The rest of the mod keeps talking of A, B, X, Y, LB and RB, meaning what these do by default: ctl.hit("A") is "run", whichever button that is by now.
 -- LB + D-pad left opens the scanner in any case, so that nobody locks themselves out.
 
-local Keys = { version = 4, page = nil, ROWS = 8 }
+local Keys = { version = 5, page = nil, ROWS = 8 }
 local kit, S, KEY, ctl, save = nil, nil, nil, nil, nil
 
 -- id: also the name in KEY. group: keys get into each other's way within one, and g is always in use: a app, f flying and driving, l locks.
@@ -410,7 +412,7 @@ local SHORT = { scan = "Open Scanner", deck = "Open App", run = "Run Hack", leav
 	jam = "Jammer", picture = "Picture", fwd = "Forward", back = "Back", left = "Left", right = "Right", up = "Higher", down = "Lower", look_up = "Look Up", look_down = "Look Down",
 	look_left = "Look Left", look_right = "Look Right", rotate = "Turn or Stop", abort = "Give Up" }
 local ABOUT = { scan = "Scans the cars and people you aim at.", deck = "While your phone is out.", run = "Runs the picked hack.", leave = "Closes, leaves a camera, lets a car go.",
-	next_target = "Aims at the next one.", page_prev = "Turns the pages of the app.", page_next = "Turns the pages of the app.", kite = "Sends up your drone or packs it up.",
+	next_target = "Aims at the next one. From the Kite it tags whoever is in the cross.", page_prev = "Turns the pages of the app.", page_next = "Turns the pages of the app.", kite = "Sends up your drone or packs it up.",
 	jam = "Nobody near the Kite can call the police.", picture = "The drone's picture, with or without its effect.", up = "For the Kite.", down = "For the Kite.",
 	rotate = "Turns a wire, stops a row.", abort = "Leaves a lock. The hack fails." }
 
@@ -518,6 +520,7 @@ end end
 
 -- Every tick: time goes on again once the page is gone, however that came.
 Keys.tend = function()
+	if Keys.told ~= nil and Keys.told ~= save.radio then Keys.show() end -- switched in the app
 	if not Keys.slow or Keys.page ~= nil then return end
 	Keys.slow = nil
 	kit.call("MISC::SET_TIME_SCALE", "f32->", 1)
@@ -536,15 +539,63 @@ Keys.list = function()
 	return out
 end
 
+-- What is on the page under SOUND: the name in the saved settings, what it is called, its kind (s a switch, v a volume, w one with a voice, which is only heard
+-- once you are done), as it comes, the most, what is played to hear it and how loud the mod plays that, in hundredths, and what it is.
+local SOUNDS = {
+	{ "radio", "Radio Calls", "s", 1, 1, "", 0, "You hear dispatch and two units, with subtitles, when you send the police." },
+	{ "vol_radio", "Dispatch", "w", 100, 150, "radio_check", 100, "The voices on the police radio. At 0 only the subtitles are left. A call that is on the air already stays as loud as it is." },
+	{ "vol_hacks", "Hacks", "v", 100, 150, "lock_note_3", 60, "Locks, cash machines, safes, cameras and the jammer." },
+	{ "vol_app", "App", "v", 100, 150, "app_page", 40, "The clicks of the app on your phone." },
+}
+
+local function value_of(a)
+	local now = save[a[1]]
+	if a[3] == "s" then return now and 1 or 0 end
+	return math.max(0, math.min(a[5], math.floor(now + 0.5)))
+end
+
+-- id|label|kind|value|usual value|most|sound|how loud that is|about, with ; between the lines.
+Keys.sounds = function()
+	local out = ""
+	for _, a in ipairs(SOUNDS) do
+		out = out .. (out == "" and "" or ";") .. a[1] .. "|" .. a[2] .. "|" .. a[3] .. "|" .. value_of(a) .. "|" .. a[4] .. "|" .. a[5] .. "|" .. a[6] .. "|" .. a[7] .. "|" .. a[8]
+	end
+	return out
+end
+
+-- What the plugin sends back: "id|value", with a space between them.
+local function hear(text)
+	if type(text) ~= "string" or #text > 500 then return end
+	local said = ""
+	for word in string.gmatch(text, "%S+") do
+		local id, value = split(word, "|")
+		if value == "" then value = nil end
+		value = value ~= nil and tonumber(value) or nil
+		for _, a in ipairs(SOUNDS) do
+			if a[1] == id and value ~= nil and value >= 0 and value <= a[5] and value ~= value_of(a) then
+				if a[3] == "s" then save[id] = value >= 1 else save[id] = math.floor(value) end
+				said = said .. " " .. id .. " " .. value_of(a)
+			end
+		end
+	end
+	if said == "" then return end
+	if ctl.hush ~= nil and (save.vol_radio <= 0 or not save.radio) then ctl.hush() end
+	kit.write()
+	Keys.show()
+	kit.log("sound, changed in the pause menu:" .. said)
+end
+
 local function tell(event, text) pcall(function() vise.events.emit(event, text) end) end
 -- The list comes first: with it the plugin shows the page by itself when the line is picked.
 Keys.show = function()
+	Keys.told = save.radio
+	tell("patchbay.sounds", Keys.sounds())
 	tell("patchbay.list", Keys.list())
 	tell("patchbay.menu", "on")
 end
 Keys.leave = function()
 	tell("patchbay.menu", "")
-	Keys.page = nil
+	Keys.page, Keys.told = nil, nil
 	Keys.tend()
 end
 
@@ -552,6 +603,7 @@ end
 Keys.start = function(given)
 	kit, S, KEY, ctl, save = given, given.S, given.KEY, given.ctl, given.save
 	for _, a in ipairs(LIST) do usual[a[1]] = KEY[a[1]] end
+	ctl.waits = function() return Keys.page ~= nil and Keys.page.waits ~= nil end
 	install()
 	pcall(function()
 		vise.events.on("patchbay.page", function(what)
@@ -563,6 +615,7 @@ Keys.start = function(given)
 			keep()
 			kit.log("keys and buttons, changed in the pause menu:" .. others())
 		end)
+		vise.events.on("patchbay.volumes", hear)
 	end)
 end
 

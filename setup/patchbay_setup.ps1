@@ -136,7 +136,7 @@ function Get-Pack([string]$root) {
 	$files = @(Get-Own $root | Where-Object { $_ -ne 'plugins\patchbay-press.asi' })
 	if ($files -notcontains 'scripts\patchbay.luau') { throw "The files of Patchbay are not next to this script. Right-click the zip file, choose 'Extract All...', and start SETUP from the folder that opens." }
 	if ($files -notcontains 'plugins\patchbay-panel.asi') { throw "plugins\patchbay-panel.asi is missing. Some virus scanners take .asi files away: look into its quarantine, then extract the zip again." }
-	if (@($files -like 'scripts\lib\*').Count -lt 12 -or @($files -like 'scripts\patchbay_sounds\*').Count -lt 1) { throw 'Some files are missing. Extract the whole zip again, into an empty folder.' }
+	if (@($files -like 'scripts\lib\*').Count -lt 13 -or @($files -like 'scripts\patchbay_sounds\*').Count -lt 1) { throw 'Some files are missing. Extract the whole zip again, into an empty folder.' }
 	$files
 }
 

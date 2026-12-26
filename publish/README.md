@@ -22,7 +22,7 @@ controller: Xbox, PS5 (DualSense) and PS4 (DualShock 4), by cable or Bluetooth.
 | **Security cameras** | Look through any camera you see, zoom, and jump from one to the next. No camera around? Use a car's dashcam |
 | **Shops** | Switch a shop's alarm and cameras off from the street, through the wall. Crack the code of its safe |
 | **Cash machines** | Make them spit out their cash, and grab it before passers-by do |
-| **The Kite** | Your own drone. Fly it, hack from the air, leave it hanging over a street. Its cell jammer keeps everyone around it from calling the police |
+| **The Kite** | Your own drone. Fly it, hack from the air, leave it hanging over a street. Tag guards from above, as you do on foot, and keep them in sight and on the map. Its cell jammer keeps everyone around it from calling the police |
 | **The app** | An app on your in-game phone with a live radar. Set how far a hack reaches, send it out, and watch it spread through the street. It also loses the police and blacks out the skyline |
 
 ![The app on the phone: the radar, a hack spreading out, tools and settings](images/app.png)
@@ -76,7 +76,7 @@ does. It touches only files of Patchbay, needs no administrator, and goes online
        |-- patchbay.luau
        |-- patchbay_sounds                        (a folder with sounds)
        `-- lib
-           `-- patchbay_app.luau, patchbay_atms.luau, ...   (12 files that begin with patchbay_)
+           `-- patchbay_app.luau, patchbay_atms.luau, ...   (13 files that begin with patchbay_)
    ```
 6. **Start the game** and load your story.
 
@@ -101,10 +101,12 @@ patchbay: VERSION loaded; ...
 | `no app`, `no cameras`, `no safes`, `no cash machines`, or a message "copy the whole lib folder" | Files are missing or old. Run the setup again, or copy the whole `scripts` folder again |
 | "Needs the new patchbay-panel.asi" when you disarm an alarm | The plugin is missing or old. Some virus scanners take `.asi` files away: look into its quarantine, then copy `plugins` again |
 | `this is not the game build 1.0.2.1` | Your game is another version. All but shops' alarms may still work |
-| There is no Patchbay in the pause menu | It comes a few seconds after loading. If it stays away, the plugin is missing or older than 2.13: copy the `plugins` folder again. The same page is in the app: SETTINGS, Controls |
+| There is no Patchbay in the pause menu | It comes a few seconds after loading. If it stays away, the plugin is missing or older than 2.13: copy the `plugins` folder again. The keys and buttons are in the app too: SETTINGS, Controls |
+| The page in the pause menu has no SOUND | The plugin or the scripts are older than 0.70.0. Run the setup again, or copy both folders |
 | The pause menu has a second "Settings", and "Mods" and "Exit game" of Vice Patch are gone | That is Patchbay 0.69.0. Update to 0.69.1 or later |
 | The scanner does not open | Put your phone away first. On a controller `LB` + d-pad left always works (`L1` on PlayStation), whatever is set |
-| The controller does nothing in Patchbay, but works in the game | Update both the `scripts` and the `plugins` folder, as controllers that earlier versions missed are found since 0.67. Then look for lines with `controller:` in `vise.log`: they say how yours is heard. If it says `only the game hears it`, buttons work but sticks do not: write `game_input_fallback = on` below `[vise]` in `vise.ini`. If it says the buttons `count as keys`, switch off Steam Input for the game or its launcher |
+| You cannot move, or open the phone or the map, but Patchbay still works | Update to 0.71.1 or later, both the `scripts` and the `plugins` folder. If it is still so, write `game_input_fallback = off` below `[vise]` in `vise.ini`, start the game again, and tell us with your `vise.log` whether that helped |
+| The controller does nothing in Patchbay, but works in the game | Update both the `scripts` and the `plugins` folder, as controllers that earlier versions missed are found since 0.67. Then look for lines with `controller:` in `vise.log`: they say how yours is heard. If it says `only the game hears it`, buttons work but sticks do not. If you once wrote `game_input_fallback = on` into `vise.ini` because it said so here, take that line out again. If it says the buttons `count as keys`, switch off Steam Input for the game or its launcher |
 | You have a lot of scripts, and Patchbay is not loaded | VISE runs only so many at once. In `vise.ini`, under `[luau]`, raise `max_scripts` |
 | The game went down | Copy `vise.log` somewhere **before** you start again, as it is written anew each time, and send it with your report. Patchbay leaves out what it was just trying, so the next start should be fine |
 
@@ -119,7 +121,7 @@ To remove it, close the game and delete these, and only these:
 
 - `plugins\patchbay-panel.asi`
 - `scripts\patchbay.luau` and the folder `scripts\patchbay_sounds`
-- in `scripts\lib`, the 12 files that begin with `patchbay_`. Leave the others: they belong to VISE and other mods
+- in `scripts\lib`, the 13 files that begin with `patchbay_`. Leave the others: they belong to VISE and other mods
 - `Patchbay SETUP.cmd` and `patchbay_setup.ps1`, if they are there
 - your settings, if you like: `scripts\.data\patchbay.json`
 
@@ -134,6 +136,7 @@ To remove it, close the game and delete these, and only these:
 | In the app | D-pad picks, `A` runs, `LB` / `RB` change the page. On the radar, up / down sets how far a hack reaches | Arrows, `Enter`, `O` / `P` |
 | Launch the Kite, or go back to it | `Y` in the scanner | `U` |
 | Fly it | Sticks, `LT` / `RT` down and up | `WASD`, `IJKL`, `Y` / `N` |
+| Tag who is in its cross, or take the tag off | D-pad right | `T`, or arrow right |
 | Its jammer | `A`; `X` in the scanner while it hangs | `C` |
 | Leave it hanging, pack it up | `B`, `Y` | `Backspace`, `U` |
 | Remote drive | `RT`, `LT`, left stick; `B` lets go | `WASD`, `Backspace` |
@@ -141,7 +144,11 @@ To remove it, close the game and delete these, and only these:
 What the buttons do right now is always on the screen. On a PS5 or PS4 controller `L1` is `LB`, `R1` is `RB`, Cross is `A`, Circle is `B`, Square is `X` and Triangle is `Y`; the mod shows them by
 their own names and signs.
 
-**Change any key or button:** pick **Patchbay** in the pause menu, which opens a page like the game's own settings right there, or **Controls** in the app under SETTINGS. `Enter` or `A` on a line asks for a new one, `R` or `X` resets it. `LB` + d-pad left always opens the scanner, so you cannot lock yourself out. In the app under SETTINGS you can also change how the scanner
+**Change any key or button:** pick **Patchbay** in the pause menu, which opens a page like the game's own settings right there, or **Controls** in the app under SETTINGS. `Enter` or `A` on a line asks for a new one, `R` or `X` resets it. `LB` + d-pad left always opens the scanner, so you cannot lock yourself out.
+
+**Volume:** the same page in the pause menu has **SOUND**, two times `RB` or `E` from KEYBOARD. Left and right make the dispatch radio, the hacks and the app louder or quieter, from 0 to 150 %, and you hear a sample of what you set.
+
+In the app under SETTINGS you can also change how the scanner
 opens, switch off the police trace, and more.
 
 <table>
@@ -152,7 +159,7 @@ opens, switch off the police trace, and more.
 
 - **A crash guard.** What no other mod has done before is tried carefully: if the game goes down over it, Patchbay remembers and leaves it out from then on.
 - **Radio calls.** When you call the police you hear dispatch and two units, with subtitles. The lines and the radio sound are ours, spoken by the voices built into
-  Windows. To change them, edit and run `tools/make_sounds.js`. To switch them off: "Radio calls" in SETTINGS.
+  Windows. To change them, edit and run `tools/make_sounds.js`. Louder, quieter or off: **SOUND** on Patchbay's page in the pause menu.
 - **The plugin** only changes the shop whose alarm you switch off, in memory, and puts itself in front of the game's function that raises an alarm. It checks the
   game build first and does nothing on another one. Some virus scanners do not like any `.asi` file; its source is in `panel/`, with the script that builds it.
 - **Other mods** that change shops' alarms, or use the same keys, can get in its way. With Vice Patch it shares the pause menu: Patchbay, Mods and Exit game stand side by side.

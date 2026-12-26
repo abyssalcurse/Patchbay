@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.71.1
+- **Could not move, or open the phone or the map, while Patchbay went on working?** This is for you. To find controllers, Patchbay had VISE look for one all the time, and where none was found, VISE read the input that was meant for the game. This could happen to anybody without an Xbox controller connected. Patchbay now reads controllers from Windows itself and leaves the game's input alone.
+- It also no longer looks at every key all the time, which could take presses away from other mods, and VISE's keyboard plugin no longer takes a controller that lies around for one in your hands.
+- A button that hangs can no longer keep the phone, jumping and sprinting blocked after the scanner is closed.
+- If you wrote `game_input_fallback = on` into `vise.ini` because Patchbay's log or README said so, take that line out again. That advice was wrong.
+- `patchbay-panel.asi` is 2.15: copy both folders if you update by hand.
+
+## 0.71.0
+- **The Kite tags people:** fly it, get a guard in the cross and press D-pad right, as you do on foot in the game (`T` or arrow right on the keyboard). They get a white marker over the head and a white dot on the map that goes along with them. The tags stay when you leave the Kite, so you can scout a bank from the air and then walk in. The same press takes a tag off again.
+- The game's own tags work as before.
+- There is one more file in `scripts\lib`, `patchbay_tags.luau`: copy the whole folder if you update by hand.
+
+### Volume controls (0.70.0)
+- **Volume controls in the pause menu:** pick Patchbay there and go to SOUND. The dispatch radio, the sounds of the hacks and those of the app each have their own, from 0 to 150 %, and Radio Calls can be switched off there too. Left and right change a volume, on a controller, the keyboard or with the mouse, and you hear a sample as loud as you set it.
+- At 0 the radio is silent and the subtitles stay.
+- `patchbay-panel.asi` is 2.14: copy both folders if you update by hand.
+
 ## 0.69.1
 - **With Vice Patch installed, its "Mods" and "Exit game" are back in the pause menu.** Patchbay 0.69.0 had pushed them out and left a second, dead "Settings" there. Now all of them stand side by side.
 - **`Patchbay SETUP.cmd`** installs, updates and uninstalls the mod with a double click. By hand works as before.

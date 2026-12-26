@@ -1,15 +1,19 @@
--- PATCHBAY pads: the buttons of every controller, however it gets to the game. This file belongs in scripts/lib. Original code.
+-- PATCHBAY pads: the buttons of every controller, however it gets to the game, and the keys. This file belongs in scripts/lib. Original code.
 --
 -- Three ways lead here, and a button is down when any of them says so:
---   VISE    reads one controller, the first it finds: PlayStation and Nintendo ones through SDL, else Xbox ones, else what the game was given.
---   plugin  patchbay-panel.asi reads every Xbox controller, and since 2.9 DualSense and DualShock 4 as well, and puts them together, for when the one in your hands is not the one VISE reads (seen on
---           2026-12-23: the game went along and the mod did nothing). One controller can be there twice, by cable and by Bluetooth. It sends the state whenever it changes.
+--   plugin  patchbay-panel.asi reads every Xbox controller, DualSense and DualShock 4 from Windows itself, and puts them together. It sends the state whenever it changes, and now and
+--           then without that. One controller can be there twice, by cable and by Bluetooth.
 --   game    its own menu actions, as VISE's menu kit reads them (scripts/lib/ui_kit_game.luau): any controller the game hears. Only asked as long as
---           the other two have not brought a single press, and only believed once a button was held there that they knew nothing of. Has no sticks.
+--           the others have not brought a single press, and only believed once a button was held there that they knew nothing of. Has no sticks.
+--   VISE    reads one controller, the first it finds: PlayStation and Nintendo ones through SDL, else Xbox ones, else what the game was given.
+--
+-- VISE is only asked where it is known to find one, because of that last "else": from the first question on it looks on every tick, and without a controller of SDL or Windows it
+-- takes readings from the game's own input, which are then missing in the game: VISE's own remark on it is in core/include/vise/game_input_pad.hpp. Up to 0.71.0 it was asked all the
+-- time, and players reported that they could not walk or open the phone or the map any more, while the mod went on hearing them (2026-12-25).
 --
 -- Used in place of vise.input, with the same names.
 
-local Pads = { version = 3, NAMES = { "A", "B", "X", "Y", "LB", "RB", "LS", "RS", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT" }, by = nil, presses = 0 }
+local Pads = { version = 4, NAMES = { "A", "B", "X", "Y", "LB", "RB", "LS", "RS", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT" }, by = nil, presses = 0, fell = {} }
 
 local BIT = { DPAD_UP = 1, DPAD_DOWN = 2, DPAD_LEFT = 4, DPAD_RIGHT = 8, START = 16, BACK = 32, LS = 64, RS = 128, LB = 256, RB = 512, A = 4096, B = 8192, X = 16384, Y = 32768 }
 local AXIS = { LT = 2, RT = 3, LX = 4, LY = 5, RX = 6, RY = 7 }
@@ -22,25 +26,39 @@ Pads.ACTIONS = ACTIONS
 local KINDS = { [0] = "xbox", [1] = "dualsense", [2] = "dualshock" }
 local all = nil -- from the plugin: buttons as one number, the triggers and sticks in thousandths, 1 if one of them can be touched, and which kind was used last
 local game = { down = {}, up = {}, alone = {}, family = {}, turn = 0, trusted = false, off = false }
-local kit = nil
+local kit, clock = nil, 0
+-- heard: the plugin is there. sdl: SDL has a controller that the plugin does not read itself. alone: there is no plugin, and the game hears a controller.
+local known = { heard = false, sdl = false, alone = false, told = false }
 
 pcall(function()
 	vise.events.on("patchbay.pads", function(text)
-		all = nil
+		all, known.sdl = nil, false
 		if type(text) ~= "string" then return end
+		known.heard, known.sdl = true, text == "sdl"
 		local list = {}
 		for word in string.gmatch(text, "%S+") do
 			local n = tonumber(word)
 			if n ~= nil then table.insert(list, n) end
 		end
-		if #list >= 7 and #list <= 9 then all = list end -- 7 from a plugin before 2.8, which only spoke up when there were two, 8 from 2.8
+		if #list >= 7 and #list <= 10 then all, known.sdl = list, list[10] == 1 end -- 7 from a plugin before 2.8, 8 from 2.8, 9 from 2.9, 10 from 2.15
 	end)
 end)
 
 -- given: call, log, and busy, which says whether the scanner, the app or a lock is open.
 Pads.start = function(given) kit = given end
 
+-- Whether VISE finds a controller without reaching for the game's input.
+local function may_ask()
+	if not known.sdl and not known.alone then return false end
+	if not known.told and kit ~= nil then
+		known.told = true
+		kit.log("controller: VISE is asked for it too, as " .. (known.sdl and "SDL has one that the plugin does not read" or "there is no plugin to read it"))
+	end
+	return true
+end
+
 local function ask(name, ...)
+	if not may_ask() then return nil end
 	local f = vise.input[name]
 	if type(f) ~= "function" then return nil end
 	return f(...)
@@ -50,9 +68,6 @@ end
 local function mixed() return all ~= nil and (all[9] or 0) > 0 and ask("pad_type") == "generic" end
 local function by_vise(name) return not mixed() and ask("pad_is_down", name) == true end
 local function by_plugin(name) return all ~= nil and BIT[name] ~= nil and math.floor(all[1] / BIT[name]) % 2 == 1 end
-
--- Whether VISE can read controllers at all: old ones cannot.
-Pads.able = function() return type(vise.input.pad_is_down) == "function" and type(vise.input.pad_connected) == "function" end
 
 Pads.pad_connected = function() return all ~= nil or game.trusted or ask("pad_connected") == true end
 
@@ -93,7 +108,7 @@ Pads.count = function(name)
 	Pads.by, Pads.told = by, (Pads.told or 0) + 1
 	if kit == nil or Pads.told > 4 then return end
 	if by == "game" then
-		kit.log("controller: only the game hears it (VISE: " .. tostring(ask("pad_backend")) .. ", " .. tostring(ask("pad_type")) .. "). Buttons work, sticks do not. Try game_input_fallback = on in vise.ini")
+		kit.log("controller: only the game hears it. Buttons work, sticks do not")
 	else
 		kit.log("controller: first press, " .. name .. ", heard by " .. (by == "VISE" and "VISE (" .. tostring(ask("pad_backend")) .. ", " .. tostring(ask("pad_type")) .. ")" or "the plugin (" .. Pads.pad_type() .. ")"))
 	end
@@ -105,8 +120,72 @@ local function held(name, family)
 	return ok and down == true
 end
 
--- Every tick, before anything is read. keyed: a key or mouse button went down a moment ago; where a keyboard plays the controller, the game's actions come from that.
-Pads.tick = function(dt, keyed)
+---------------------------------------------------------------- keys
+
+-- held: those that are down. own: the same for the mod's own, by their names. at: when one went down last.
+local keys = { held = {}, own = nil, at = -9, whole = false, done = false }
+
+local function is_down(vk) return type(vise.input.is_key_down) == "function" and vise.input.is_key_down(vk) == true end
+
+-- All of them, once a tick at most. since: whether what is found down went down just now. The first time nobody knows.
+local function scan(since)
+	if keys.done then return end
+	keys.done = true
+	for vk = 1, 254 do
+		-- 0xC3 to 0xDA are Windows' own codes for controller buttons.
+		if (vk < 0xC3 or vk > 0xDA) and is_down(vk) then
+			if keys.held[vk] == nil then
+				keys.held[vk] = true
+				if since then
+					keys.at = clock
+					table.insert(Pads.fell, vk)
+				end
+			end
+		else
+			keys.held[vk] = nil
+		end
+	end
+end
+
+-- Every tick, first of all. Whether a key went down just now: one of own, a list of names, or with whole any there is, which are then in Pads.fell. As few as possible: Windows
+-- tells "pressed since the last time" only to the first who asks, and other mods and launchers wait for that.
+Pads.look = function(now, own, whole)
+	Pads.fell, clock, keys.done = {}, now, false
+	local new = false
+	if whole then
+		scan(keys.whole)
+		new = #Pads.fell > 0
+	else
+		for vk in pairs(keys.held) do
+			if not is_down(vk) then keys.held[vk] = nil end
+		end
+	end
+	keys.whole = whole
+	if own == nil or whole then
+		keys.own = nil
+		return new
+	end
+	local first = keys.own == nil
+	if first then keys.own = {} end
+	for _, name in pairs(own) do
+		local down = vise.input.is_down(name) == true
+		if down and not first and not keys.own[name] then keys.at, new = now, true end
+		keys.own[name] = down
+	end
+	return new
+end
+
+-- Whether a key or mouse button went down a moment ago. Only asked when a button did, as a keyboard can play a controller.
+Pads.keyed = function()
+	scan(true)
+	return clock - keys.at < 0.25
+end
+
+---------------------------------------------------------------- the way through the game
+
+-- Every tick, before anything is read. Where a keyboard plays the controller, the game's actions come from that.
+Pads.tick = function(dt)
+	if not known.heard and game.trusted and clock > 10 then known.alone = true end -- the plugin speaks up within two seconds
 	if game.off or kit == nil then return end
 	game.turn = game.turn % 6 + 1
 	local family, whole = (game.turn - 1) % 3 + 1, game.trusted or kit.busy()
@@ -114,11 +193,11 @@ Pads.tick = function(dt, keyed)
 		-- Which of the families answers depends on what the game shows. The one that did last is asked first, the others take turns. While nothing of the mod
 		-- is open and no such controller is known, only half of the buttons are asked each time: 5 calls instead of 30.
 		if whole or i % 2 == game.turn % 2 or game.down[name] ~= nil then
-			local known, down = game.family[name], false
-			if known ~= nil then down = held(name, known) end
-			if not down and known ~= family and held(name, family) then down, game.family[name] = true, family end
+			local last, down = game.family[name], false
+			if last ~= nil then down = held(name, last) end
+			if not down and last ~= family and held(name, family) then down, game.family[name] = true, family end
 			if down then
-				if game.down[name] == nil then game.down[name] = not keyed end -- false: it came with a key, until it is let go
+				if game.down[name] == nil then game.down[name] = not Pads.keyed() end -- false: it came with a key, until it is let go
 				game.up[name] = 0
 				-- Held for a moment, and the others know nothing of it.
 				if game.down[name] and not by_vise(name) and not by_plugin(name) then

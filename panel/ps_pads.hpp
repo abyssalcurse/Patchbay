@@ -94,7 +94,7 @@ class Reader {
 public:
     static constexpr int kMost = 4;
     struct Slot {
-        bool on = false;
+        bool on = false, shut = false; // shut: it is there, and somebody else keeps it for himself
         int kind = kNone;
         bool cable = false;
         State state{};
@@ -160,8 +160,11 @@ private:
         Device &d = devices_[i];
         d.path = path; // also when it does not work, so that it is not tried again and again
         d.file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
-        if (d.file == INVALID_HANDLE_VALUE)
+        if (d.file == INVALID_HANDLE_VALUE) {
+            const std::lock_guard<std::mutex> hold(lock_);
+            slots_[i] = Slot{false, true, kind, false, State{}, 0};
             return;
+        }
         // The controller itself, and not another part of it.
         PHIDP_PREPARSED_DATA about = nullptr;
         HIDP_CAPS caps{};
@@ -176,7 +179,7 @@ private:
         }
         d.report.resize(caps.InputReportByteLength);
         const std::lock_guard<std::mutex> hold(lock_);
-        slots_[i] = Slot{true, kind, path.find(L"&0002054c") == std::wstring::npos, State{}, 0};
+        slots_[i] = Slot{true, false, kind, path.find(L"&0002054c") == std::wstring::npos, State{}, 0};
     }
 
     // New ones are opened, those that are gone forgotten.
@@ -207,7 +210,14 @@ private:
             if (!devices_[i].path.empty() && !still)
                 close(i);
         }
+        // The launcher comes first: some want a controller for themselves, and would not get it once it is open in here. It has had time enough at the second look.
+        const auto ripe = [&](const std::wstring &path) { for (const auto &was : seen_) if (was == path) return true; return false; };
+        std::vector<std::wstring> open_now;
         for (const auto &path : there)
+            if (ripe(path))
+                open_now.push_back(path);
+        seen_ = there;
+        for (const auto &path : open_now)
             for (int i = 0; i < kMost && !known(path); ++i)
                 if (devices_[i].path.empty())
                     open(i, path, kind_of(path));
@@ -247,7 +257,7 @@ private:
         for (;;) {
             if (GetTickCount64() >= next) {
                 look();
-                next = GetTickCount64() + 2000;
+                next = GetTickCount64() + 3000;
             }
             HANDLE all[kMost + 1] = {stop_};
             int which[kMost + 1] = {-1};
@@ -274,6 +284,7 @@ private:
     std::mutex lock_;
     Slot slots_[kMost]{};
     Device devices_[kMost]{};
+    std::vector<std::wstring> seen_; // at the last look
 };
 
 } // namespace ps

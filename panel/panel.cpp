@@ -47,7 +47,8 @@
 // And since 2.10 there is a line for Patchbay in the pause menu, for keys and buttons. Scripts can only put a line there that does nothing. It stands by itself
 // and not in the list "VISE Plugins", because that list needs VISE's overlay, which is off with frame generation. patchbay.menu "on" asks for it, "" takes it
 // away. Since 2.12 the page comes up right there, over the open pause menu, though no script runs then: patchbay.list says what there is to change, keys_page.hpp
-// is the page, screen.hpp the window it is drawn in, and patchbay.binds says what was changed. Where that does not work, patchbay.page "open" goes out, and the
+// is the page, screen.hpp the window it is drawn in, and patchbay.binds says what was changed. Since 2.14 the same goes for how loud the mod's sounds are, with
+// patchbay.sounds and patchbay.volumes, and sample.hpp plays them so that you hear what you set. Where the page does not work, patchbay.page "open" goes out, and the
 // mod shows a page of its own once the pause menu is closed. See the end of this file.
 // Vice Patch has lines in that menu too, and since 2.13 all of them get along: neighbour.hpp.
 
@@ -73,6 +74,7 @@
 #include "keys_page.hpp"
 #include "neighbour.hpp"
 #include "ps_pads.hpp"
+#include "sample.hpp"
 #include "screen.hpp"
 
 constexpr int kWays = 33; // the first for the events, the others for what raises the alarm
@@ -994,6 +996,8 @@ void sort_out()
 
 // ---- controllers ----
 
+bool g_test = false; // no real controllers, keyboard, mouse and focus then
+
 // As XInput gives it.
 struct Pad {
     uint32_t packet;
@@ -1004,12 +1008,18 @@ struct Pad {
 static_assert(sizeof(Pad) == 16);
 using GetPad = DWORD(WINAPI *)(DWORD, Pad *);
 GetPad g_get_pad = nullptr;
-// VISE's own xinput1_4.dll can stand in for a controller with the keyboard, and says which ones are there to be touched. Without that all of them are.
-using IsReal = unsigned char(WINAPI *)(DWORD);
+// VISE's own xinput1_4.dll notes down which controllers answer whoever asks, and its keyboard plugin steps back for two seconds after each such note, also for a controller the
+// game never asks for. So it is only asked itself where Windows' own file cannot be had. It can also stand in for a controller with the keyboard, and says which ones
+// are there to be touched.
+using IsReal = int(__cdecl *)(uint32_t);
 IsReal g_is_real = nullptr;
+// The buttons that are held back from the game while a menu is open. The second is in VISE after 0.9.10.
+using HeldBack = uint32_t(__cdecl *)();
+HeldBack g_held_back[2]{};
 bool g_pad_on[4]{}, g_pad_heard[4]{};
 uint64_t g_pad_again[4]{};
 int g_pad_count = 0, g_pad_kind = 0;
+uint64_t g_pad_sent = 0;
 uint32_t g_pad_was[4 + ps::Reader::kMost]{};
 bool g_ps_said[ps::Reader::kMost]{};
 ps::Reader g_ps;
@@ -1025,22 +1035,104 @@ int thousandths(int16_t value, int dead) noexcept
     return (value < 0 ? -1 : 1) * (scaled > 1000 ? 1000 : scaled);
 }
 
+template <typename Fn>
+Fn from(HMODULE lib, const char *name) noexcept
+{
+    return lib == nullptr ? nullptr : reinterpret_cast<Fn>(reinterpret_cast<void *>(GetProcAddress(lib, name)));
+}
+
+// Where Xbox controllers are read. Once VISE is there, as in the game: that says that it runs with controllers at all.
+void find_xinput()
+{
+    const HMODULE vise = GetModuleHandleW(L"xinput1_4.dll");
+    if (vise == nullptr)
+        return;
+    g_held_back[0] = from<HeldBack>(vise, "vise_xinput_get_suppress_mask");
+    g_held_back[1] = from<HeldBack>(vise, "vise_xinput_get_compat_suppress_mask");
+    HMODULE lib = nullptr;
+    const char *whose = "Windows";
+    // Somebody else's file that VISE hands everything on to, like one for controllers that are not Xbox ones.
+    if (const auto chain = from<HeldBack>(vise, "vise_xinput_get_chain_state"); chain != nullptr && chain() == 2) {
+        lib = GetModuleHandleW(L"xinput1_4_orig.dll");
+        whose = "xinput1_4_orig.dll";
+    }
+    if (lib == nullptr && g_test) {
+        lib = GetModuleHandleW(L"windows_xinput.dll");
+    } else if (lib == nullptr) {
+        wchar_t path[MAX_PATH + 16]{};
+        const UINT n = GetSystemDirectoryW(path, MAX_PATH);
+        if (n > 0 && n < MAX_PATH && wcscat_s(path, L"\\xinput1_4.dll") == 0)
+            lib = LoadLibraryW(path);
+    }
+    g_get_pad = from<GetPad>(lib, "XInputGetState");
+    if (g_get_pad == nullptr) {
+        g_get_pad = from<GetPad>(vise, "XInputGetState");
+        g_is_real = from<IsReal>(vise, "vise_xinput_has_physical_pad");
+        whose = "VISE";
+    }
+    if (g_get_pad != nullptr)
+        say("patchbay-panel: Xbox controllers are read from %s", whose);
+}
+
+// What a menu that is open keeps for itself is not for the mod either. All of them: the sticks as well.
+uint32_t held_back() noexcept
+{
+    uint32_t out = 0;
+    for (const auto ask : g_held_back)
+        out |= ask == nullptr ? 0 : ask();
+    return out & 0xFFFF;
+}
+
+// Controllers that SDL has, asked the way VISE does it. The launcher brings SDL along; it is never loaded here. True if there is one that is not read in here: another kind,
+// like Nintendo's, or a PlayStation one that cannot be opened. VISE finds that one without reaching for the game's input, so the mod may ask it.
+bool others_by_sdl(bool xbox, bool shut) noexcept
+{
+    static HMODULE known = nullptr;
+    static uint32_t(__cdecl * was_init)(uint32_t) = nullptr;
+    static uint32_t *(__cdecl * all)(int *) = nullptr;
+    static void(__cdecl * let)(void *) = nullptr;
+    static int(__cdecl * kind_of)(uint32_t) = nullptr;
+    static const char *(__cdecl * name_of)(uint32_t) = nullptr;
+    const HMODULE lib = GetModuleHandleW(L"SDL3.dll");
+    if (lib != known) {
+        known = lib;
+        was_init = from<decltype(was_init)>(lib, "SDL_WasInit");
+        all = from<decltype(all)>(lib, "SDL_GetGamepads");
+        let = from<decltype(let)>(lib, "SDL_free");
+        kind_of = from<decltype(kind_of)>(lib, "SDL_GetGamepadTypeForID");
+        name_of = from<decltype(name_of)>(lib, "SDL_GetGamepadNameForID");
+    }
+    constexpr uint32_t kGamepads = 0x2000;
+    if (lib == nullptr || was_init == nullptr || all == nullptr || let == nullptr || kind_of == nullptr || name_of == nullptr || (was_init(kGamepads) & kGamepads) == 0)
+        return false;
+    int count = 0;
+    uint32_t *ids = all(&count);
+    bool out = false;
+    for (int i = 0; ids != nullptr && i < count && !out; ++i) {
+        const int kind = kind_of(ids[i]); // 2 and 3 Xbox, 5 and 6 PlayStation
+        const char *name = name_of(ids[i]);
+        const bool made_up = name != nullptr && std::strcmp(name, "VISE Virtual Controller") == 0; // the keyboard
+        out = !made_up && !((kind == 2 || kind == 3) && xbox) && !((kind == 5 || kind == 6) && !shut);
+    }
+    if (ids != nullptr)
+        let(ids);
+    return out;
+}
+
 void pads()
 {
-    if (g_get_pad == nullptr) {
-        // Without it there may still be PlayStation ones.
-        const HMODULE lib = GetModuleHandleW(L"xinput1_4.dll");
-        if (lib != nullptr)
-            g_get_pad = reinterpret_cast<GetPad>(reinterpret_cast<void *>(GetProcAddress(lib, "XInputGetState")));
-        if (g_get_pad != nullptr)
-            g_is_real = reinterpret_cast<IsReal>(reinterpret_cast<void *>(GetProcAddress(lib, "vise_xinput_has_physical_pad")));
-    }
+    if (g_get_pad == nullptr) // without it there may still be PlayStation ones
+        find_xinput();
+    const uint32_t back = held_back();
     const uint64_t now = GetTickCount64();
     int xbox = 0, others = 0, best[6]{};
     uint32_t buttons = 0;
-    bool asked = false, real = false;
+    bool asked = false, real = false, shut = false;
     // The strongest of each, and which of them was used last: that one gives the buttons their names.
-    const auto add = [&](int who, int kind, uint32_t down, const int (&at)[6]) {
+    const auto add = [&](int who, int kind, uint32_t down, const int (&given)[6]) {
+        static constexpr int kStill[6]{};
+        const int(&at)[6] = back == 0xFFFF ? kStill : given;
+        down &= ~back;
         buttons |= down;
         bool moved = (down & ~g_pad_was[who]) != 0;
         for (int k = 0; k < 6; ++k) {
@@ -1076,10 +1168,14 @@ void pads()
     g_ps.read(slots);
     for (int i = 0; i < ps::Reader::kMost; ++i) {
         const ps::Reader::Slot &p = slots[i];
+        if (p.shut && !g_ps_said[i])
+            say("patchbay-panel: %s is there, but another program keeps it for itself", p.kind == ps::kDualSense ? "DualSense" : "DualShock 4");
+        if (p.shut)
+            g_ps_said[i] = shut = true;
         // One that has not sent anything yet may be charging, or be held by somebody else.
         if (!p.on || p.reports == 0) {
             g_pad_was[4 + i] = 0;
-            g_ps_said[i] = g_ps_said[i] && p.on;
+            g_ps_said[i] = g_ps_said[i] && (p.on || p.shut);
             continue;
         }
         ++others;
@@ -1100,18 +1196,30 @@ void pads()
         g_pad_count = xbox;
         say("patchbay-panel: %d Xbox controllers connected%s", xbox, xbox > 1 ? ", all are read" : "");
     }
-    char text[96] = "\"off\"";
+    static uint64_t sdl_again = 0;
+    static bool sdl = false;
+    if (now >= sdl_again) {
+        sdl_again = now + 2000;
+        sdl = others_by_sdl(g_get_pad != nullptr, shut);
+    }
+    char text[96]{};
     if (count > 0)
-        std::snprintf(text, sizeof(text), "\"%u %d %d %d %d %d %d %d %d\"", buttons, best[0], best[1], best[2], best[3], best[4], best[5], real ? 1 : 0, g_pad_kind);
-    if (g_pad_said == text || (g_pad_said.empty() && count < 1))
+        std::snprintf(text, sizeof(text), "\"%u %d %d %d %d %d %d %d %d %d\"", buttons, best[0], best[1], best[2], best[3], best[4], best[5], real ? 1 : 0, g_pad_kind, sdl ? 1 : 0);
+    else
+        std::snprintf(text, sizeof(text), "\"%s\"", sdl ? "sdl" : "off");
+    // Now and then also when nothing has changed: the mod may have been loaded anew, and has to know that the plugin is there.
+    if (g_pad_said == text && now - g_pad_sent < 2000)
         return;
     g_pad_said = text;
+    g_pad_sent = now;
     g_host.emit_event("patchbay.pads", text, VISE_EVENT_EMIT_DEFERRED);
 }
 
 // ---- the line in the pause menu, and its page ----
 
-vise_handle_t g_entry{}, g_menu_order{}, g_list_order{};
+vise_handle_t g_entry{}, g_menu_order{}, g_list_order{}, g_sounds_order{};
+sample::Player g_player; // only for the page's thread, and once that is gone
+int g_mute_said = 0;
 std::mutex g_page_lock; // for the next two
 keys::Page g_page;
 bool g_listed = false; // the mod has said what there is to change
@@ -1121,7 +1229,6 @@ std::atomic<int> g_stage{kShut};
 std::atomic<uint64_t> g_accepted_at{0};
 std::atomic<uint32_t> g_ticks{0};
 std::thread g_page_thread;
-bool g_test = false; // no real keyboard, mouse and focus then
 
 // The game's window: the one the player has just picked the line in.
 HWND game_window()
@@ -1137,6 +1244,13 @@ HWND game_window()
         if (ours(w))
             return w;
     return nullptr;
+}
+
+HMODULE own_module() noexcept
+{
+    HMODULE out = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<const wchar_t *>(&g_ticks), &out);
+    return out;
 }
 
 // Everything that is held now. On the page's own thread, so it keeps its own memory of empty places.
@@ -1158,6 +1272,7 @@ keys::Input held_now(HWND game, const RECT &at, bool &ps)
             again[i] = now + 2000;
             continue;
         }
+        pad.buttons &= static_cast<uint16_t>(~held_back());
         in.pad |= pad.buttons;
         push(pad.lx, pad.ly);
         if (pad.buttons != 0)
@@ -1233,7 +1348,9 @@ void run_page(HWND game, vise_handle_t entry, bool ps)
             (void)g_host.set_pause_page_active(entry, true); // it forgets this when it is built anew
         }
         keys::Page::Result what = keys::Page::kNothing;
-        std::string saved, look;
+        std::string saved, look, sound;
+        int percent = 0;
+        bool heard = false, volumes = false;
         {
             const std::lock_guard<std::mutex> hold(g_page_lock);
             what = g_page.step(in, now);
@@ -1243,12 +1360,20 @@ void run_page(HWND game, vise_handle_t entry, bool ps)
                 unheard = now;
                 g_page.note("Only the game hears this controller. Close the pause menu and the page comes up.");
             }
+            volumes = g_page.side() == 2;
             if (what == keys::Page::kChanged)
-                saved = g_page.saved();
+                saved = volumes ? g_page.sounds() : g_page.saved();
+            heard = g_page.sample(now, sound, percent);
             look = g_page.look();
         }
         if (!saved.empty())
-            g_host.emit_event("patchbay.binds", "\"" + saved + "\"", VISE_EVENT_EMIT_DEFERRED);
+            g_host.emit_event(volumes ? "patchbay.volumes" : "patchbay.binds", "\"" + saved + "\"", VISE_EVENT_EMIT_DEFERRED);
+        if (heard) {
+            if (const char *silent = g_player.play(own_module(), sound, percent, g_test); silent != nullptr && g_mute_said++ < 3)
+                say("patchbay-panel: %s is not heard in the pause menu: %s", sound.c_str(), silent);
+            else if (g_test && silent == nullptr)
+                say("patchbay-panel: plays %s, %d", sound.c_str(), percent);
+        }
         if (what == keys::Page::kClose)
             break;
         if (unheard != 0 && now > unheard + 5000) {
@@ -1361,6 +1486,20 @@ void VISE_CALL on_list(void *, vise_str_view_t, vise_str_view_t payload)
         say("patchbay-panel: the list of keys makes no sense, so there is no page over the pause menu");
 }
 
+void VISE_CALL on_sounds(void *, vise_str_view_t, vise_str_view_t payload)
+{
+    std::string_view text(payload.data == nullptr ? "" : payload.data, payload.data == nullptr ? 0 : payload.len);
+    if (text.size() >= 2 && text.front() == '"' && text.back() == '"')
+        text = text.substr(1, text.size() - 2);
+    if (g_stage.load() != kShut)
+        return;
+    const std::lock_guard<std::mutex> hold(g_page_lock);
+    if (!g_page.load_sounds(text)) {
+        (void)g_page.load_sounds("");
+        say("patchbay-panel: the list of volumes makes no sense, so there are none on the page");
+    }
+}
+
 // Whether Patchbay's line can go into the menu without breaking Vice Patch's.
 enum Near { kAlone, kWait, kFits, kClash };
 Near g_near = kAlone;
@@ -1459,6 +1598,7 @@ void leave_menu() noexcept
     g_stage.store(kShut);
     if (g_page_thread.joinable())
         g_page_thread.join();
+    g_player.stop();
     if (vise_handle_valid(g_entry))
         (void)g_host.unregister_pause_entry(g_entry);
     g_entry = {};
@@ -1506,13 +1646,28 @@ void stop() noexcept
         g_host.unsubscribe_event(g_menu_order);
     if (vise_handle_valid(g_list_order))
         g_host.unsubscribe_event(g_list_order);
-    g_menu_order = g_list_order = {};
+    if (vise_handle_valid(g_sounds_order))
+        g_host.unsubscribe_event(g_sounds_order);
+    g_menu_order = g_list_order = g_sounds_order = {};
     if (vise_handle_valid(g_link_hook))
         g_host.unregister_hook(g_link_hook);
     g_link_hook = {};
     g_near = kAlone;
     g_near_from = 0;
     g_ps.stop();
+    // Controllers are looked for anew the next time, and the mod is told again.
+    g_get_pad = nullptr;
+    g_is_real = nullptr;
+    g_pad_said.clear();
+    g_pad_count = g_pad_kind = 0;
+    for (int i = 0; i < 4; ++i) {
+        g_pad_on[i] = g_pad_heard[i] = false;
+        g_pad_again[i] = 0;
+    }
+    for (auto &was : g_pad_was)
+        was = 0;
+    for (auto &said : g_ps_said)
+        said = false;
     for (auto &order : g_order) {
         if (vise_handle_valid(order))
             g_host.unsubscribe_event(order);
@@ -1593,7 +1748,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info)
     const vise::Host api(host);
     if (const auto st = api.check(); st != VISE_OK)
         return st;
-    if (const auto st = vise::fill_info(info, "patchbay-panel", "2.13.0", "Patchbay"); st != VISE_OK)
+    if (const auto st = vise::fill_info(info, "patchbay-panel", "2.15.0", "Patchbay"); st != VISE_OK)
         return st;
     g_host = api;
     vise_target_image_info_v1 image{};
@@ -1635,7 +1790,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info)
         }
         if (!there)
             api.log(VISE_LOG_WARN, "patchbay-panel: the alarm call is not where it should be, so it is not swallowed");
-        api.log(VISE_LOG_INFO, g_ready ? "patchbay-panel: 2.13 ready" : "patchbay-panel: 2.13 cannot sit in front of the game's function");
+        api.log(VISE_LOG_INFO, g_ready ? "patchbay-panel: 2.15 ready" : "patchbay-panel: 2.15 cannot sit in front of the game's function");
     }
     const struct {
         const char *name;
@@ -1657,6 +1812,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info)
         g_menu_order = {};
     if (api.subscribe_event("patchbay.list", &on_list, nullptr, &g_list_order) != VISE_OK)
         g_list_order = {};
+    if (api.subscribe_event("patchbay.sounds", &on_sounds, nullptr, &g_sounds_order) != VISE_OK)
+        g_sounds_order = {};
     // The test does without, as it must not depend on what is plugged into the PC.
     g_test = GetEnvironmentVariableW(L"PATCHBAY_NO_PS", nullptr, 0) != 0;
     if (!g_test)

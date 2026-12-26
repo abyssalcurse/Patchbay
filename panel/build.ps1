@@ -13,6 +13,8 @@ $lines = @('@echo off', "call `"$vars`" >nul 2>nul", "cd /d `"$here`"",
 	'ml64 /nologo /c /Fo build\test\ways.obj ways.asm', $stop,
 	"cl $flags /LD panel.cpp build\test\ways.obj /Fe:build\patchbay-panel.asi /link /NOIMPLIB /NOEXP", $stop,
 	"cl $flags /LD fake_xinput.cpp /Fe:build\test\xinput1_4.dll /link /NOIMPLIB /NOEXP", $stop,
+	'copy /y build\test\xinput1_4.dll build\test\windows_xinput.dll >nul', $stop,
+	"cl $flags /LD fake_sdl.cpp /Fe:build\test\SDL3.dll /link /NOIMPLIB /NOEXP", $stop,
 	"cl $flags /LD fake_vice_patch.cpp /Fe:build\test\VicePatch.dll /link /NOIMPLIB /NOEXP", $stop,
 	"cl $flags test_panel.cpp /Fe:build\test\test_panel.exe", $stop,
 	'exit /b 0')
@@ -20,10 +22,13 @@ $cmd = Join-Path $work 'build.cmd'
 Set-Content -Path $cmd -Value $lines -Encoding ascii
 & cmd.exe /c $cmd
 if ($LASTEXITCODE -ne 0) { throw 'It did not build.' }
-# The checks, in two runs at the same time.
+# The checks, in two runs at the same time. The plugin lies there as in VISE's folder, next to the sounds.
+New-Item -ItemType Directory -Force (Join-Path $work 'plugins'), (Join-Path $work 'scripts\patchbay_sounds') | Out-Null
+Copy-Item (Join-Path $here 'build\patchbay-panel.asi') (Join-Path $work 'plugins')
+Copy-Item (Join-Path $here '..\patchbay_sounds\*.wav') (Join-Path $work 'scripts\patchbay_sounds')
 $env:PATCHBAY_NO_PS = '1'
 $runs = @(foreach ($part in $Only) {
-	$run = Start-Process -PassThru -NoNewWindow -WorkingDirectory $here -FilePath (Join-Path $work 'test_panel.exe') -ArgumentList 'build\patchbay-panel.asi', 'build\test\xinput1_4.dll', $part -RedirectStandardOutput (Join-Path $work "$part.txt")
+	$run = Start-Process -PassThru -NoNewWindow -WorkingDirectory $here -FilePath (Join-Path $work 'test_panel.exe') -ArgumentList 'build\test\plugins\patchbay-panel.asi', 'build\test\xinput1_4.dll', $part -RedirectStandardOutput (Join-Path $work "$part.txt")
 	$null = $run.Handle # or there is no exit code later
 	$run
 })

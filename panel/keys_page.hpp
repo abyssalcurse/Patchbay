@@ -5,7 +5,13 @@
 //   kind     b: one button. c: two buttons, the first one held, or one that stands for itself. -: nothing to set, and buttons is what does it, in words
 //   section  the heading above the line, or nothing. about: what it is for
 // What the player sets goes back as id|key|buttons, with a space between them. A key that is taken already changes places with the old one, so that every
-// action always has one. This file knows nothing of VISE, and of Windows only the numbers of the keys, so that it can be tested.
+// action always has one.
+//
+// Under SOUND are the volumes, which come in a list of their own: id|label|kind|value|usual value|most|sound|how loud the mod plays it|about.
+//   kind     s: a switch, 0 or 1. v: a volume in hundredths. w: one with a voice, which is only heard once you are done, or it would begin anew at every step
+// What is set goes back as id|value. Without that list there is no such side.
+//
+// This file knows nothing of VISE, and of Windows only the numbers of the keys, so that it can be tested.
 #pragma once
 
 #include <algorithm>
@@ -92,6 +98,15 @@ struct Row {
     std::string section, about;
 };
 
+struct Level {
+    std::string id, label;
+    char kind = 'v';
+    int value = 0, usual = 0, most = 0;
+    std::string sound;
+    int loud = 0;
+    std::string about;
+};
+
 // What draws the page. Everything is given for a screen that is 1080 high. Text stands with the top of its capitals at y, cap is how high those are.
 enum Face { kPlain, kCondensed, kHeavy };
 struct Ink {
@@ -125,28 +140,56 @@ public:
     {
         std::vector<Row> rows;
         while (!text.empty()) {
-            const size_t end = std::min(text.find(';'), text.size());
-            std::string_view line = text.substr(0, end);
-            text.remove_prefix(std::min(end + 1, text.size()));
             std::array<std::string, 10> f;
-            size_t n = 0;
-            for (; n < 10; ++n) {
-                const size_t bar = std::min(line.find('|'), line.size());
-                f[n] = std::string(line.substr(0, bar));
-                if (bar == line.size()) {
-                    ++n;
-                    break;
-                }
-                line.remove_prefix(bar + 1);
-            }
-            if (n != 10 || f[0].empty() || f[1].empty() || f[2].size() != 1 || f[5].size() != 1)
+            if (!cut(text, f) || f[0].empty() || f[1].empty() || f[2].size() != 1 || f[5].size() != 1)
                 return false;
             rows.push_back({f[0], f[1], f[2][0], f[3], f[4], f[5][0], f[6], f[7], f[8], f[9]});
         }
         if (rows.size() > 64)
             return false;
         rows_ = std::move(rows);
-        selected_ = std::min(selected_, rows_.size());
+        selected_ = std::min(selected_, count());
+        return true;
+    }
+
+    bool load_sounds(std::string_view text)
+    {
+        std::vector<Level> levels;
+        while (!text.empty()) {
+            std::array<std::string, 9> f;
+            Level l;
+            if (!cut(text, f) || f[0].empty() || f[1].empty() || (f[2] != "s" && f[2] != "v" && f[2] != "w") || !number(f[3], l.value) || !number(f[4], l.usual) || !number(f[5], l.most) || !number(f[7], l.loud) ||
+                l.most < 1 || l.value > l.most || l.usual > l.most)
+                return false;
+            l.id = f[0], l.label = f[1], l.kind = f[2][0], l.sound = f[6], l.about = f[8];
+            levels.push_back(l);
+        }
+        if (levels.size() > 16)
+            return false;
+        levels_ = std::move(levels);
+        if (levels_.empty() && column_ == 2)
+            column_ = 0;
+        selected_ = std::min(selected_, count());
+        return true;
+    }
+
+    std::string sounds() const
+    {
+        std::string out;
+        for (const auto &l : levels_)
+            out += (out.empty() ? "" : " ") + l.id + "|" + std::to_string(l.value);
+        return out;
+    }
+
+    // Whether one is to be heard now, and how loud, in hundredths. Each only once.
+    bool sample(uint64_t now, std::string &sound, int &percent)
+    {
+        if (heard_at_ == 0 || now < heard_at_ || heard_ >= levels_.size())
+            return false;
+        heard_at_ = 0;
+        const Level &l = levels_[heard_];
+        sound = l.sound;
+        percent = (l.loud * l.value + 50) / 100;
         return true;
     }
 
@@ -163,6 +206,8 @@ public:
     bool waits() const { return waits_; }
     size_t selected() const { return selected_; }
     const std::vector<Row> &rows() const { return rows_; }
+    const std::vector<Level> &levels() const { return levels_; }
+    int side() const { return column_; } // 0 the keyboard, 1 the controller, 2 the sound
 
     void open()
     {
@@ -174,6 +219,8 @@ public:
         first_ = 0;
         spots_.clear();
         repeat_ = 0;
+        heard_at_ = 0;
+        drags_ = false;
     }
     void close() { open_ = false; }
 
@@ -187,10 +234,10 @@ public:
     // Is another text whenever the picture is another one.
     std::string look() const
     {
-        std::string out = std::to_string(selected_) + (column_ == 0 ? "k" : "c") + (waits_ ? "w" : "") + (by_pad_ ? "p" : "") + (ps_ ? "s" : "") + message_ + "\n";
+        std::string out = std::to_string(selected_) + (column_ == 0 ? "k" : column_ == 1 ? "c" : "l") + (waits_ ? "w" : "") + (by_pad_ ? "p" : "") + (ps_ ? "s" : "") + message_ + "\n";
         if (was_.pointer && was_.x >= 0)
             out += std::to_string(static_cast<int>(was_.x)) + " " + std::to_string(static_cast<int>(was_.y));
-        return out + "\n" + saved();
+        return out + "\n" + saved() + "\n" + sounds();
     }
 
     // Looks again at what is held.
@@ -219,8 +266,14 @@ public:
 
         if (key(0x1B) || key(0x08) || key(0x02) || (pressed & 0x2000) != 0)
             return kClose;
-        const uint32_t held = (in.keys[0x26] || in.keys['W'] || ((in.pad | in.stick) & 1) != 0 ? 1u : 0u) | (in.keys[0x28] || in.keys['S'] || ((in.pad | in.stick) & 2) != 0 ? 2u : 0u);
-        uint32_t move = (key(0x26) || key('W') || ((pressed | pushed) & 1) != 0 ? 1u : 0u) | (key(0x28) || key('S') || ((pressed | pushed) & 2) != 0 ? 2u : 0u);
+        const uint32_t all = in.pad | in.stick, fresh = pressed | pushed;
+        uint32_t held = (in.keys[0x26] || in.keys['W'] || (all & 1) != 0 ? 1u : 0u) | (in.keys[0x28] || in.keys['S'] || (all & 2) != 0 ? 2u : 0u);
+        uint32_t move = (key(0x26) || key('W') || (fresh & 1) != 0 ? 1u : 0u) | (key(0x28) || key('S') || (fresh & 2) != 0 ? 2u : 0u);
+        const bool left = key(0x25) || key('A') || (fresh & 4) != 0, right = key(0x27) || key('D') || (fresh & 8) != 0;
+        if (column_ == 2) { // there they make it louder and quieter, again and again while they are held
+            held |= (in.keys[0x25] || in.keys['A'] || (all & 4) != 0 ? 4u : 0u) | (in.keys[0x27] || in.keys['D'] || (all & 8) != 0 ? 8u : 0u);
+            move |= (left ? 4u : 0u) | (right ? 8u : 0u);
+        }
         if (held != repeat_) {
             repeat_ = held;
             repeat_at_ = now + 320;
@@ -228,24 +281,28 @@ public:
             move = held;
             repeat_at_ = now + 90;
         }
-        const size_t count = rows_.size() + 1; // the last one puts everything back
+        const size_t lines = count() + 1; // the last one puts everything back
         if (move == 1)
-            selected_ = (selected_ + count - 1) % count;
+            selected_ = (selected_ + lines - 1) % lines;
         else if (move == 2)
-            selected_ = (selected_ + 1) % count;
+            selected_ = (selected_ + 1) % lines;
         const int column = column_;
         const size_t before = selected_;
-        if (key(0x25) || key('A') || key('Q') || (pressed & (4 | 0x100)) != 0 || (pushed & 4) != 0)
-            column_ = 0;
-        if (key(0x27) || key('D') || key('E') || (pressed & (8 | 0x200)) != 0 || (pushed & 8) != 0)
-            column_ = 1;
+        if (column_ != 2 && (left || right))
+            column_ = left ? 0 : 1;
+        if (key('Q') || (pressed & 0x100) != 0)
+            turn(std::max(0, column_ - 1));
+        if (key('E') || (pressed & 0x200) != 0)
+            turn(std::min(levels_.empty() ? 1 : 2, column_ + 1));
         bool go = key(0x0D) || key(0x20) || (pressed & 0x1000) != 0;
-        if ((moved || key(0x01)) && in.x >= 0)
+        if ((moved || key(0x01)) && in.x >= 0 && !(drags_ && in.keys[0x01])) // a volume that is held on to stays the picked one
             for (const auto &spot : spots_)
                 if (in.x >= spot.x && in.x < spot.x + spot.w && in.y >= spot.y && in.y < spot.y + spot.h) {
                     if (spot.tab >= 0) {
-                        if (key(0x01))
-                            column_ = spot.tab;
+                        if (key(0x01)) {
+                            turn(spot.tab);
+                            break; // the places are those of the old side
+                        }
                     } else {
                         selected_ = spot.row;
                         go = go || key(0x01);
@@ -255,6 +312,8 @@ public:
             message_.clear();
         if (move != 0 || go)
             message_.clear();
+        if (column_ == 2)
+            return column == 2 ? sound_step(in, move, go, key('R') || key(0x2E) || (pressed & 0x4000) != 0, key(0x01), now) : kNothing;
         if (selected_ == rows_.size()) {
             if (!go)
                 return kNothing;
@@ -296,8 +355,8 @@ public:
         float at = 83;
         const auto side = [&](const char *button, const char *ps, const char *key, float left) { d.text(kCondensed, 17, left, 86, by_pad_ ? (ps_ ? ps : button) : key, white, 0); };
         side("LB", "L1", "Q", 56);
-        for (int i = 0; i < 2; ++i) {
-            const std::string name = i == 0 ? "KEYBOARD" : "CONTROLLER";
+        for (int i = 0; i < (levels_.empty() ? 2 : 3); ++i) {
+            const std::string name = i == 0 ? "KEYBOARD" : i == 1 ? "CONTROLLER" : "SOUND";
             const float wide = d.wide(kCondensed, 18.7f, name) + 34;
             d.rect(at, 76.8f, wide, 35.3f, i == column_ ? white : box);
             d.text(kCondensed, 18.7f, at + wide / 2, 85, name, i == column_ ? dark : white, 0);
@@ -309,8 +368,10 @@ public:
         struct Line { int row; float h; };
         std::vector<Line> all;
         size_t picked = 0;
-        for (size_t i = 0; i <= rows_.size(); ++i) {
-            if (i < rows_.size() && !rows_[i].section.empty())
+        const size_t many = count();
+        const bool loud = column_ == 2;
+        for (size_t i = 0; i <= many; ++i) {
+            if (!loud && i < many && !rows_[i].section.empty())
                 all.push_back({-1 - static_cast<int>(i), head});
             all.push_back({static_cast<int>(i), pitch});
             if (i == selected_)
@@ -331,16 +392,32 @@ public:
                 continue;
             }
             const size_t i = static_cast<size_t>(all[n].row);
-            const bool on = i == selected_, last = i == rows_.size(), stays = !last && column_ == 1 && rows_[i].kind == '-';
+            const bool on = i == selected_, last = i == many, stays = !last && column_ == 1 && rows_[i].kind == '-';
             spots_.push_back({x, y, w, pitch, -1, i});
             if (on)
                 d.sweep(x, y, w, bar, white, {150, 150, 158});
             else
                 d.rect(x, y + bar, w, 1, line);
             const Ink ink = on ? dark : stays ? off : white;
-            d.text(kPlain, 17.6f, 50.8f, y + pitch / 2 - 8.8f, last ? "Restore Defaults" : rows_[i].label, ink);
+            d.text(kPlain, 17.6f, 50.8f, y + pitch / 2 - 8.8f, last ? "Restore Defaults" : loud ? levels_[i].label : rows_[i].label, ink);
             if (last)
                 continue;
+            if (loud) {
+                const Level &l = levels_[i];
+                const float middle = y + pitch / 2;
+                d.text(kPlain, 17.6f, x + w - 34.2f, middle - 8.8f, l.kind == 's' ? (l.value != 0 ? "On" : "Off") : std::to_string(l.value) + "%", ink, 1);
+                if (l.kind != 's') {
+                    const float full = static_cast<float>(l.most), at_now = kBar * static_cast<float>(l.value) / full;
+                    d.rect(kBarX, middle - 3, kBar, 6, {ink.r, ink.g, ink.b, 0.25f}, 3);
+                    if (at_now > 0)
+                        d.rect(kBarX, middle - 3, at_now, 6, ink, 3);
+                    d.rect(kBarX + kBar * static_cast<float>(l.usual) / full - 1, middle - 9, 2, 18, {ink.r, ink.g, ink.b, 0.5f});
+                    d.rect(kBarX + at_now - 8, middle - 8, 16, 16, ink, 8);
+                }
+                if (l.value != l.usual)
+                    d.rect(x - 8, y, 4, bar, pink);
+                continue;
+            }
             const Row &r = rows_[i];
             std::string value = column_ == 0 ? key_shown(r.key) : r.kind == '-' ? r.pad : pad_shown(r.pad, ps_);
             if (on && waits_)
@@ -355,9 +432,9 @@ public:
             d.rect(x + w + 8.3f, 174.3f + (track - thumb) * std::min(1.f, high(0, first_) / (whole - room)), 8.3f, thumb, {255, 255, 255, 0.22f}, 4);
         }
         // What it is for, and what has just happened.
-        const bool last = selected_ == rows_.size();
-        const std::string about = !message_.empty() ? message_ : waits_ ? "Esc or waiting leaves it as it is." : last ? "Every key and button as it was." : rows_[selected_].about;
-        d.text(kCondensed, 25, 1214, 194, upper(last ? "Restore Defaults" : rows_[selected_].label), white);
+        const bool last = selected_ == many;
+        const std::string about = !message_.empty() ? message_ : waits_ ? "Esc or waiting leaves it as it is." : last ? (loud ? "Every sound as loud as it was." : "Every key and button as it was.") : loud ? levels_[selected_].about : rows_[selected_].about;
+        d.text(kCondensed, 25, 1214, 194, upper(last ? "Restore Defaults" : loud ? levels_[selected_].label : rows_[selected_].label), white);
         d.rect(1214, 236.5f, 235, 2, pink);
         d.sweep(1449, 236.5f, 500, 2, pink, {253, 138, 180, 0});
         wrap(d, about, 1214, 272, d.width - 1214 - 56, white);
@@ -383,7 +460,10 @@ public:
         hint("BACK", "B", "Circle", "Esc");
         if (!last)
             hint("RESET", "X", "Square", "R");
-        hint(last ? "RESTORE" : "CHANGE", "A", "Cross", "Enter");
+        const bool volume = loud && !last && levels_[selected_].kind != 's';
+        hint(last ? "RESTORE" : volume ? "LISTEN" : "CHANGE", "A", "Cross", "Enter");
+        if (volume)
+            hint("LOUDER, QUIETER", "< >", "< >", "< >");
     }
 
 private:
@@ -392,6 +472,79 @@ private:
         int tab; // or -1
         size_t row;
     };
+    static constexpr float kBarX = 560, kBar = 300; // where the volumes are on their lines
+
+    size_t count() const { return column_ == 2 ? levels_.size() : rows_.size(); }
+
+    void turn(int side)
+    {
+        if (side == column_)
+            return;
+        if (side == 2 || column_ == 2) // other lines
+            selected_ = first_ = 0;
+        column_ = side;
+        repeat_ = 0;
+        drags_ = false;
+    }
+
+    // One line of a list, in as many parts as there have to be.
+    template <size_t N> static bool cut(std::string_view &text, std::array<std::string, N> &f)
+    {
+        const size_t end = std::min(text.find(';'), text.size());
+        std::string_view line = text.substr(0, end);
+        text.remove_prefix(std::min(end + 1, text.size()));
+        for (size_t n = 0; n < N; ++n) {
+            const size_t bar = std::min(line.find('|'), line.size());
+            f[n] = std::string(line.substr(0, bar));
+            if (bar == line.size())
+                return n == N - 1;
+            line.remove_prefix(bar + 1);
+        }
+        return false;
+    }
+
+    static bool number(const std::string &text, int &out)
+    {
+        if (text.empty() || text.size() > 4 || !std::all_of(text.begin(), text.end(), [](char c) { return c >= '0' && c <= '9'; }))
+            return false;
+        out = std::stoi(text);
+        return true;
+    }
+
+    // On the side for the sound: what a press or the mouse does there.
+    Result sound_step(const Input &in, uint32_t move, bool go, bool usual, bool click, uint64_t now)
+    {
+        if (!in.keys[0x01] || move != 0)
+            drags_ = false;
+        if (selected_ == levels_.size()) {
+            if (!go)
+                return kNothing;
+            for (auto &l : levels_)
+                l.value = l.usual;
+            message_ = "Every sound is as loud as it was.";
+            return kChanged;
+        }
+        Level &l = levels_[selected_];
+        const int was = l.value;
+        if (l.kind == 's') {
+            l.value = usual ? l.usual : move == 4 ? 0 : move == 8 ? 1 : go ? 1 - l.value : l.value;
+            return l.value != was ? kChanged : kNothing;
+        }
+        if (click && in.x >= kBarX - 14 && in.x <= kBarX + kBar + 14)
+            drags_ = true;
+        if (drags_ && in.x >= 0)
+            l.value = static_cast<int>(std::lround((in.x - kBarX) / kBar * static_cast<float>(l.most) / 10)) * 10;
+        else if (usual)
+            l.value = l.usual;
+        else if (move == 4 || move == 8)
+            l.value = (l.value + 5) / 10 * 10 + (move == 4 ? -10 : 10);
+        l.value = std::clamp(l.value, 0, l.most);
+        if (l.value != was || (go && !drags_)) {
+            heard_ = selected_;
+            heard_at_ = now + (l.kind == 'w' || drags_ ? 300 : 0);
+        }
+        return l.value != was ? kChanged : kNothing;
+    }
 
     static std::string upper(std::string t)
     {
@@ -492,7 +645,10 @@ private:
     }
 
     std::vector<Row> rows_;
-    size_t selected_ = 0, first_ = 0;
+    std::vector<Level> levels_;
+    size_t selected_ = 0, first_ = 0, heard_ = 0; // heard_: the volume that is to be heard, at heard_at_
+    uint64_t heard_at_ = 0;
+    bool drags_ = false; // the mouse has hold of a volume
     int column_ = 0;
     bool open_ = false, fresh_ = false, waits_ = false, armed_ = false, by_pad_ = false, ps_ = false;
     uint64_t waits_until_ = 0, repeat_at_ = 0;

@@ -5,6 +5,7 @@
 #include <windows.h>
 #include "neighbour.hpp"
 #include "ps_pads.hpp"
+#include "sample.hpp"
 #include "screen.hpp"
 #undef small // of Windows
 #include <algorithm>
@@ -78,7 +79,8 @@ static vise_status_t VISE_CALL h_hook(void *, const vise_hook_desc_v1 *d, vise_h
 static vise_status_t VISE_CALL h_unhook(void *, vise_handle_t) { ++g_undone; return VISE_OK; }
 static vise_status_t VISE_CALL h_sub(void *, vise_str_view_t name, vise_event_fn fn, void *, vise_handle_t *out) { out->id = ++g_next + 100; g_subs[out->id] = {std::string(name.data, name.len), fn}; return VISE_OK; }
 static vise_status_t VISE_CALL h_unsub(void *, vise_handle_t h) { g_subs.erase(h.id); return VISE_OK; }
-static vise_status_t VISE_CALL h_emit(void *, vise_str_view_t name, vise_str_view_t json, uint32_t) { const Hold h(g_lock); g_events.push_back(std::string(name.data, name.len) + " " + std::string(json.data, json.len)); return VISE_OK; }
+static bool g_no_pads = false; // the word on controllers comes every two seconds and is only looked at where it is about them
+static vise_status_t VISE_CALL h_emit(void *, vise_str_view_t name, vise_str_view_t json, uint32_t) { const Hold h(g_lock); if (g_no_pads && std::string(name.data, name.len) == "patchbay.pads") return VISE_OK; g_events.push_back(std::string(name.data, name.len) + " " + std::string(json.data, json.len)); return VISE_OK; }
 static void check(bool ok, const char *what) { const Hold h(g_lock); if (!ok) { ++g_bad; std::printf("FAIL  %s\n", what); for (auto &l : g_log) std::printf("      %s\n", l.c_str()); } }
 static int said(const std::string &part) { const Hold h(g_lock); int n = 0; for (auto &l : g_log) n += l.find(part) != std::string::npos; return n; }
 static vise_str_view_t view(const std::string &s) { return {s.data(), static_cast<decltype(vise_str_view_t::len)>(s.size())}; }
@@ -150,12 +152,46 @@ static void page_alone()
     check(paint.wide(keys::kCondensed, 20, "") == 0 && paint.wide(keys::kPlain, 20, "WWWW") > paint.wide(keys::kPlain, 20, "ii"), "how wide words are");
 }
 
+// How loud the sounds are, on the third side of the page.
+static const char *kSounds = "radio|Radio Calls|s|1|1|1||0|Dispatch talks.;vol_radio|Dispatch|w|100|100|150|radio_check|100|The radio.;vol_hacks|Hacks|v|100|100|150|lock_note_3|60|Locks.;vol_app|App|v|100|100|150|app_page|40|Clicks.";
+static void sound_alone()
+{
+    keys::Page p; uint64_t now = 1000; keys::Input none, in; Notes d; std::string file; int loud = -1; const auto R = keys::Page::kNothing, C = keys::Page::kChanged;
+    const auto step = [&](const keys::Input &i) { now += 20; const auto r = p.step(i, now); p.paint(d); check(!d.out, "off the screen"); return r; };
+    const auto tap = [&](std::vector<int> vks) { keys::Input i; for (int v : vks) i.keys[static_cast<size_t>(v)] = true; const auto r = step(i); const auto q = step(none); return r != R ? r : q; };
+    const auto hit = [&](uint32_t b, bool ps = false) { keys::Input i; i.pad = b; i.ps = ps; const auto r = step(i); keys::Input o; o.ps = ps; const auto q = step(o); return r != R ? r : q; };
+    const auto heard = [&](int wait) { std::string out; for (int i = 0; i <= wait; i += 20) { now += 20; if (p.sample(now, file, loud)) out += (out.empty() ? "" : " ") + file + " " + std::to_string(loud); } return out; };
+    check(p.load("scan|Open Scanner|g|Z|Z|c|LB+DPAD_LEFT|LB+DPAD_LEFT|Scanner and app|Scans.;run|Run Hack|g|ENTER|ENTER|b|A|A||Runs it."), "list"); p.open(); step(none); hit(0x200); hit(0x200); check(p.side() == 1 && !d.has("SOUND"), "a side for sounds without a list of them");
+    for (const char *odd : {"x", "a|b|q|1|1|1|||", "a|b|v|1|1|1||", "a|b|v|x|1|1||0|", "a|b|v|200|100|150||0|", "a|b|v|-1|100|150||0|", "a||v|1|1|1||0|", "a|b|v|1|1|0||0|", "a|b|v|99999|1|1||0|"}) check(!p.load_sounds(odd) && p.levels().empty(), odd);
+    check(p.load_sounds(kSounds) && p.levels().size() == 4 && p.sounds() == "radio|1 vol_radio|100 vol_hacks|100 vol_app|100", "the list of sounds"); const std::string keys_were = p.saved();
+    // There and back, by buttons and by keys. The arrows stay with the two sides they belong to, for here they turn the volume.
+    p.open(); step(none); hit(0x100); check(p.side() == 0 && d.has("SOUND") && !d.has("Radio Calls"), "LB"); hit(8); hit(8); check(p.side() == 1, "the d-pad goes to the sounds"); hit(2); hit(0x200); check(p.side() == 2 && p.selected() == 0 && d.has("Radio Calls") && d.has("Dispatch") && d.has("Hacks") && d.has("App") && d.has("Restore Defaults") && d.has("On") && d.has("100%") && d.has("Dispatch talks.") && d.has("RADIO CALLS") && !d.has("Open Scanner") && !d.has("SCANNER AND APP"), "what is on the side"); hit(0x200); check(p.side() == 2, "beyond the last"); hit(0x100); check(p.side() == 1 && p.selected() == 0 && d.has("Open Scanner"), "back"); tap({'E'}); check(p.side() == 2, "E"); tap({'Q'}); tap({'Q'}); check(p.side() == 0, "Q"); tap({'E'}); tap({'E'});
+    // The switch.
+    check(tap({0x0D}) == C && p.levels()[0].value == 0 && d.has("Off") && heard(400).empty(), "Enter switches off"); check(hit(4) == R && p.levels()[0].value == 0, "left is off already"); check(hit(8) == C && d.has("On"), "right is on"); check(hit(0x1000) == C && hit(0x4000) == C && p.levels()[0].value == 1, "X puts it back");
+    // The volumes. The voice waits until nobody turns it any more, the others are heard at once.
+    tap({0x28}); check(p.selected() == 1 && d.has("The radio.") && d.has("LISTEN"), "down"); for (int i = 0; i < 3; ++i) { check(tap({0x25}) == C, "left"); check(heard(60).empty(), "the voice begins at every step"); } check(p.sounds() == "radio|1 vol_radio|70 vol_hacks|100 vol_app|100" && d.has("70%"), "quieter"); check(heard(400) == "radio_check 70" && heard(900).empty(), "it is heard once"); check(hit(0x1000) == R && heard(400) == "radio_check 70", "LISTEN"); check(hit(0x4000) == C && p.levels()[1].value == 100 && heard(400) == "radio_check 100", "X");
+    hit(2); check(hit(8) == C && heard(20) == "lock_note_3 66", "louder, as loud as the mod plays it"); for (int i = 0; i < 4; ++i) hit(8); check(p.levels()[2].value == 150 && hit(8) == R && heard(20) == "lock_note_3 90", "the most"); (void)heard(20); check(hit(8) == R && heard(400).empty(), "there is no more");
+    // Held: again and again, down to nothing, which is silence.
+    in = none; in.stick = 4; int steps = 0; for (int i = 0; i < 200; ++i) steps += step(in) == C; step(none); check(steps == 15 && p.levels()[2].value == 0 && d.has("0%"), "the stick, held"); check(heard(20) == "lock_note_3 0", "0 is not told");
+    // An odd number goes to the next full one.
+    check(p.load_sounds("vol_radio|Dispatch|v|37|100|150|radio_check|100|"), "37"); check(tap({0x25}) == R, "the last line is picked, not the volume"); tap({0x26}); check(tap({0x25}) == C && p.levels()[0].value == 30, "one down from 37"); check(p.load_sounds(kSounds), "again");
+    // The mouse: a click on the bar, held on to, across another line and off the screen, and let go.
+    p.open(); step(none); step(none); const float y = 143.2f + 68.5f * 1.5f; in = none; in.x = 700; in.y = y; step(in); check(p.selected() == 1, "the mouse"); in.keys[1] = true; check(step(in) == C && p.levels()[1].value == 70, "a click on the bar"); in.x = 860; check(step(in) == C && p.levels()[1].value == 150, "drag"); in.y += 68.5f; in.x = 660; step(in); check(p.selected() == 1 && p.levels()[1].value == 50 && p.levels()[2].value == 100, "it takes hold of the next one"); in.x = in.y = -1; check(step(in) == R && p.levels()[1].value == 50, "off the screen"); in.x = 760; in.y = y; in.keys[1] = false; step(in); check(p.levels()[1].value == 50, "let go"); (void)heard(400); in.x = 200; step(in); in.keys[1] = true; check(step(in) == R && heard(400) == "radio_check 50", "a click on the name is to listen"); in = none; in.x = 200; in.y = 143.2f + 30; step(in); in.keys[1] = true; check(step(in) == C && p.levels()[0].value == 0, "a click on the switch");
+    in = none; in.x = 100; in.y = 90; step(in); in.keys[1] = true; check(step(in) == R && p.side() == 0 && p.levels()[0].value == 0, "a click on KEYBOARD"); step(none); in.keys[1] = false; hit(0x200); hit(0x200);
+    const std::string look = p.look(); step(none); step(none); check(p.look() == look, "it draws for nothing"); hit(8); check(p.look() != look, "it misses a change"); hit(1); check(p.selected() == 4 && d.has("Every sound as loud as it was."), "the last line"); check(hit(0x1000) == C && p.sounds() == "radio|1 vol_radio|100 vol_hacks|100 vol_app|100" && p.saved() == keys_were, "everything back, and only here"); check(hit(0x2000) == keys::Page::kClose, "B closes"); p.open(); step(none); check(p.side() == 2, "it forgets the side"); check(p.load_sounds("") && p.side() == 0 && !p.empty(), "no sounds any more");
+    // The files: louder, quieter, never beyond what fits, and nonsense.
+    std::vector<char> wav(44 + 8); std::memcpy(wav.data(), "RIFF\0\0\0\0WAVEfmt \x10\0\0\0\1\0\1\0", 24); const uint16_t bits = 16; std::memcpy(wav.data() + 34, &bits, 2); std::memcpy(wav.data() + 36, "data\x08\0\0\0", 8); const int16_t tones[4] = {1000, -1000, 30000, -30000}; std::memcpy(wav.data() + 44, tones, 8);
+    const auto first = [](const std::vector<char> &w, size_t i) { int16_t v = 0; std::memcpy(&v, w.data() + 44 + i * 2, 2); return static_cast<int>(v); }; auto w = wav; check(sample::louder(w, 100) && w == wav, "100 is as it was"); check(sample::louder(w, 150) && first(w, 0) == 1500 && first(w, 1) == -1500 && first(w, 2) == 32767 && first(w, 3) == -32768, "150"); w = wav; check(sample::louder(w, 0) && first(w, 2) == 0, "0"); w = wav; w[40] = 9; check(!sample::louder(w, 50), "a file that is cut off"); w = wav; w[34] = 8; check(!sample::louder(w, 50), "8 bits"); w.resize(20); check(!sample::louder(w, 50), "too short");
+    check(sample::proper("radio_check") && !sample::proper("") && !sample::proper("..\\x") && !sample::proper("a/b") && !sample::proper("a.b"), "names of files"); for (const char *n : {"radio_check", "lock_note_3", "app_page"}) { auto real = sample::read(L"..\\patchbay_sounds\\" + std::wstring(n, n + std::strlen(n)) + L".wav"); check(!real.empty() && sample::louder(real, 50), n); }
+}
+
 int main(int, char **argv)
 {
     // Two runs side by side, because both have to wait a lot: "menu" the pause menu, "shop" everything else.
     const bool menu = std::strcmp(argv[3], "menu") == 0;
     if (menu)
         page_alone();
+        sound_alone();
     g_base = num(VirtualAlloc(nullptr, 184995840, MEM_RESERVE, PAGE_NOACCESS));
     const uint64_t hash = 0x1FC70F329BB6F5B9ull;
     VirtualAlloc(reinterpret_cast<void *>(g_base + 0x0446A000), 0x2000, MEM_COMMIT, PAGE_READWRITE);
@@ -212,9 +248,19 @@ int main(int, char **argv)
         check(ps::kind_of(L"\\\\?\\HID#VID_054C&PID_0CE6&MI_03#8&15ef&0&0000#{4d1e}") == ps::kDualSense && ps::kind_of(L"\\\\?\\hid#{00001124-0000}_vid&0002054c_pid&0ce6#9&1") == ps::kDualSense
             && ps::kind_of(L"hid#vid_054c&pid_09cc#1") == ps::kDualShock && ps::kind_of(L"hid#vid_054c&pid_1234#1") == ps::kNone && ps::kind_of(L"hid#vid_045e&pid_0ce6#1") == ps::kNone, "which one it is");
     }
-    // Controllers. Without VISE's file for them nothing happens.
-    g_stamp = 1; check(init(&host, &info) == VISE_OK, "init"); tick(); check(g_events.empty(), "controllers out of nowhere");
-    HMODULE x = LoadLibraryA(argv[2]); if (!x) { std::printf("FAIL  no pretend controllers: %lu\n", GetLastError()); return 1; }
+    // Controllers. Without VISE's file for them there are none, and the mod knows that the plugin is there.
+    g_stamp = 1; check(init(&host, &info) == VISE_OK, "init"); tick(); check(g_events.size() == 1 && g_events[0] == "patchbay.pads \"off\"", "controllers out of nowhere"); g_events.clear();
+    HMODULE of_vise = LoadLibraryA(argv[2]); if (!of_vise) { std::printf("FAIL  no pretend controllers: %lu\n", GetLastError()); return 1; }
+    const auto from_vise = [&](const char *what) { return reinterpret_cast<void *>(GetProcAddress(of_vise, what)); };
+    HMODULE x = of_vise;
+    if (!menu) { // where Windows' own file cannot be had it is VISE's, and a keyboard that plays a controller is none one can touch
+        reinterpret_cast<void(__cdecl *)(int, int, int, int, int, int)>(from_vise("test_pad"))(0, 1, 0x1000, 0, 0, 0); reinterpret_cast<void(__cdecl *)(int, int)>(from_vise("test_made_up"))(0, 1);
+        for (int i = 0; i < 8; ++i) tick();
+        check(!g_events.empty() && g_events.back() == "patchbay.pads \"4096 0 0 0 0 0 0 0 0 0\"" && said("are read from VISE") == 1, "without Windows' own file");
+        stop(&host); g_log.clear(); g_events.clear(); check(init(&host, &info) == VISE_OK, "once more");
+    }
+    { char path[MAX_PATH]; GetModuleFileNameA(of_vise, path, MAX_PATH); std::string p(path); p = p.substr(0, p.rfind('\\') + 1) + "windows_xinput.dll"; x = LoadLibraryA(p.c_str()); if (!x) { std::printf("FAIL  no pretend Windows\n"); return 1; } }
+    const auto vise_asked = reinterpret_cast<int(__cdecl *)()>(from_vise("test_asked")); const int asked_before = vise_asked();
     const auto pad = reinterpret_cast<void(__cdecl *)(int, int, int, int, int, int)>(reinterpret_cast<void *>(GetProcAddress(x, "test_pad"))); // slot, there, buttons, right trigger, left stick across, up
     const auto asked = reinterpret_cast<int(__cdecl *)()>(reinterpret_cast<void *>(GetProcAddress(x, "test_empty_asked")));
     const auto turns = [&](int n) { for (int i = 0; i < n; ++i) tick(); };
@@ -270,6 +316,11 @@ int main(int, char **argv)
         check(pick() == 1 && until_so(shown), "a second time"); hit(8); hit(2); hit(0x4000); check(until_so([&] { return newest() == "patchbay.binds \"scan|Z|LB+DPAD_LEFT run|ENTER|A\""; }), "it has forgotten the button"); Sleep(500); check(shown(), "it closes by itself"); for (int i = 0; i < 100 && shown(); ++i) { tick(); Sleep(10); } check(!shown() && until_so([&] { return press() == 0; }) && said("the game goes on") == 1, "it stays when the game goes on");
         // Where scripts run in the pause menu too, that says nothing.
         pick(); for (int i = 0; i < 150; ++i) { tick(); Sleep(10); } check(shown(), "ticks close it though they never stood still"); hit(0x2000); check(until_so([&] { return press() == 0; }), "closed");
+        // The volumes: they go to the mod by themselves, and are heard in the paused game, here without a sound. A list that makes no sense takes only them away.
+        const auto sounds = [&](const std::string &json) { const auto subs = g_subs; for (auto &[id, sub] : subs) if (sub.first == "patchbay.sounds") sub.second(nullptr, view(sub.first), view(json)); }; sounds("\"" + std::string(kSounds) + "\"");
+        pick(); check(until_so(shown), "with volumes"); hit(0x200); hit(0x200); hit(2); hit(4); check(until_so([&] { return newest() == "patchbay.volumes \"radio|1 vol_radio|90 vol_hacks|100 vol_app|100\""; }), "a volume does not get to the mod"); check(until_so([&] { return said("plays radio_check, 90") == 1; }) && said("is not heard") == 0, "the voice is not played"); hit(2); hit(8); check(until_so([&] { return said("plays lock_note_3, 66") == 1; }), "the beep is not played"); { const Hold h(g_lock); bool keys_too = false; for (const auto &e : g_events) keys_too = keys_too || e.rfind("patchbay.binds", 0) == 0; check(!keys_too, "the keys go along"); }
+        sounds("\"\""); check(shown(), "a list while it is open"); hit(0x2000); check(until_so([&] { return press() == 0; }), "closed"); pick(); check(until_so(shown), "once more"); hit(0x4000); check(until_so([&] { return newest() == "patchbay.volumes \"radio|1 vol_radio|90 vol_hacks|110 vol_app|100\""; }) || newest().empty(), "the sounds are gone"); hit(0x100); hit(0x100); hit(0x2000); check(until_so([&] { return press() == 0; }), "closed again");
+        sounds("\"a|b\""); check(said("the list of volumes makes no sense") == 1, "odd volumes"); pick(); check(until_so(shown) && newest().empty(), "no page without volumes"); hit(0x200); hit(0x200); hit(0x4000); check(until_so([&] { return newest().rfind("patchbay.binds", 0) == 0; }), "the keys do not work without volumes"); hit(0x100); hit(0x2000); check(until_so([&] { return press() == 0; }), "closed, without volumes");
         // A controller that only the game hears: it is told what to do, and then the mod's own page comes.
         pad(0, 0, 0, 0, 0, 0); pick(); check(until_so(shown), "without a controller"); Sleep(1300); press(VISE_PAUSE_CMD_ACCEPT); Sleep(600); check(shown(), "no time to read it"); check(until_so([&] { return newest() == open; }, 7000) && !shown() && until_so([&] { return press() == 0; }) && said("only the game hears") == 1, "nobody gets anywhere with such a controller");
         // The mod goes while it is open, and VISE does.
@@ -277,14 +328,21 @@ int main(int, char **argv)
         std::printf("%s\n", g_bad == 0 ? "panel, pause menu: all checks passed" : "panel, pause menu: FAILED");
         return g_bad == 0 ? 0 : 1;
     }
-    pad(0, 1, 0x1000, 0, 0, 0); turns(8); check(last("4096 0 0 0 0 0 0 1 0") && g_events.size() == 1 && said("1 Xbox controllers connected") == 1, "one controller alone is not passed on");
-    made_up(0, 1); turns(1); check(last("4096 0 0 0 0 0 0 0 0"), "the keyboard passes for a controller"); made_up(0, 0); turns(1); check(last("4096 0 0 0 0 0 0 1 0"), "a real one is not seen as real");
+    pad(0, 1, 0x1000, 0, 0, 0); turns(8); check(last("4096 0 0 0 0 0 0 1 0 0") && g_events.size() == 1 && said("1 Xbox controllers connected") == 1 && said("are read from Windows") == 1, "one controller alone is not passed on");
+    made_up(0, 1); turns(1); check(last("4096 0 0 0 0 0 0 1 0 0"), "VISE is asked what is real, where Windows says it");
     check(asked() <= 4, "it keeps asking for controllers that are not there"); turns(50); check(asked() <= 4, "it asks all the time");
-    pad(2, 1, 0, 0, 0, 0); Sleep(2100); turns(5); check(last("4096 0 0 0 0 0 0 1 0") && said("2 Xbox controllers connected, all are read") == 1, "the second one is not noticed");
-    pad(2, 1, 0x0104, 255, -32768, 9000); turns(1); check(last("4356 0 1000 -1000 46 0 0 1 0"), "they are not put together"); const size_t sent = g_events.size(); turns(20); check(g_events.size() == sent, "it says the same again and again");
-    pad(0, 1, 0, 0, 7849, 20000); turns(1); check(last("260 0 1000 -1000 487 0 0 1 0"), "the stronger one of two sticks"); check(said("buttons come from controller 1") == 1 && said("buttons come from controller 3") == 1, "which one is used");
-    pad(2, 0, 0, 0, 0, 0); turns(1); check(last("0 0 0 0 487 0 0 1 0"), "one again"); pad(0, 0, 0, 0, 0, 0); turns(3); check(last("off") && g_events.size() == sent + 3, "none");
-    stop(&host); g_log.clear(); g_events.clear();
+    pad(2, 1, 0, 0, 0, 0); Sleep(2100); turns(5); check(last("4096 0 0 0 0 0 0 1 0 0") && said("2 Xbox controllers connected, all are read") == 1, "the second one is not noticed");
+    pad(2, 1, 0x0104, 255, -32768, 9000); turns(1); check(last("4356 0 1000 -1000 46 0 0 1 0 0"), "they are not put together"); size_t sent = g_events.size(); turns(20); check(g_events.size() == sent, "it says the same again and again"); Sleep(2050); turns(20); check(g_events.size() == ++sent && last("4356 0 1000 -1000 46 0 0 1 0 0"), "a mod that was loaded anew hears nothing of it");
+    pad(0, 1, 0, 0, 7849, 20000); turns(1); check(last("260 0 1000 -1000 487 0 0 1 0 0"), "the stronger one of two sticks"); check(said("buttons come from controller 1") == 1 && said("buttons come from controller 3") == 1, "which one is used");
+    pad(2, 0, 0, 0, 0, 0); turns(1); check(last("0 0 0 0 487 0 0 1 0 0"), "one again"); pad(0, 0, 0, 0, 0, 0); turns(3); check(last("off") && g_events.size() == sent + 3, "none");
+    // What VISE holds back while its menu is open does not get to the mod either.
+    const auto back = reinterpret_cast<void(__cdecl *)(unsigned)>(from_vise("test_held_back")); pad(0, 1, 0x1101, 200, 20000, 0); Sleep(2050); turns(6); check(last("4353 0 784 487 0 0 0 1 0 0"), "all of it"); back(0x1000); turns(1); check(last("257 0 784 487 0 0 0 1 0 0"), "A while the menu is open"); back(0xFFFF); turns(1); check(last("0 0 0 0 0 0 0 1 0 0"), "everything held back"); back(0); turns(1); check(last("4353 0 784 487 0 0 0 1 0 0"), "and given back");
+    // VISE is only to be asked for what the plugin does not read itself. It never is by the plugin: its keyboard plugin takes every answer as a controller in somebody's hands.
+    HMODULE sdl_lib = LoadLibraryA("build\\test\\SDL3.dll"); if (!sdl_lib) { std::printf("FAIL  no pretend SDL\n"); return 1; } const auto sdl = reinterpret_cast<void(__cdecl *)(int, const char *)>(reinterpret_cast<void *>(GetProcAddress(sdl_lib, "test_sdl"))); const auto left = reinterpret_cast<int(__cdecl *)()>(reinterpret_cast<void *>(GetProcAddress(sdl_lib, "test_left")));
+    const auto with = [&](int kind, const char *name, const char *want, const char *what) { sdl(kind, name); Sleep(2050); turns(6); check(last(want), what); };
+    with(7, "Pro Controller", "4353 0 784 487 0 0 0 1 0 1", "a Switch controller next to an Xbox one"); pad(0, 0, 0, 0, 0, 0); turns(1); check(last("sdl"), "the Switch controller alone"); with(2, "Xbox 360 Controller", "off", "an Xbox one is read in here"); with(6, "DualSense Wireless Controller", "off", "a DualSense that is just being opened"); with(1, "VISE Virtual Controller", "off", "the keyboard passes for a controller"); with(-1, "", "off", "none at all"); check(left() == 0, "SDL's lists are not given back"); FreeLibrary(sdl_lib); Sleep(2050); turns(6); check(last("off"), "SDL is gone");
+    check(vise_asked() == asked_before, "VISE's file is asked for controllers");
+    stop(&host); g_log.clear(); g_events.clear(); g_no_pads = true;
 
     // Another build, and one where the call is not at its place.
     for (int i = 0; i < 2; ++i) {
@@ -296,7 +354,7 @@ int main(int, char **argv)
     std::memcpy(reinterpret_cast<uint8_t *>(g_base) + 0x0446A780 + 0x31, &hash, 8);
     const uint64_t alarm_hash = 0x458EBEB961382E0Aull; std::memcpy(reinterpret_cast<uint8_t *>(g_base) + 0x0446A810 + 0x31, &alarm_hash, 8);
     g_log.clear(); g_events.clear(); g_undone = 0; game_code(); g_busy = 3;
-    check(init(&host, &info) == VISE_OK && g_tick && g_hooks.size() == 2 && g_hooks.count(0x02DFDDF0) && g_hooks.count(0x0446A810) && said("2.13 ready") == 1, "it does not start");
+    check(init(&host, &info) == VISE_OK && g_tick && g_hooks.size() == 2 && g_hooks.count(0x02DFDDF0) && g_hooks.count(0x0446A810) && said("2.15 ready") == 1, "it does not start");
     if (g_hooks.size() != 2) return 1;
     const uint64_t hit_first = GetTickCount64(); while (said("can be held back") < 6 && GetTickCount64() - hit_first < 5000) { tick(); Sleep(5); }
     for (const uint32_t rva : {0x00501000u, 0x00502000u, 0x00503000u, 0x00504000u, 0x00506000u, 0x00507000u, 0x0050C000u}) check(g_hooks.count(rva) == 1, "a function that sets the alarm bit is not found");

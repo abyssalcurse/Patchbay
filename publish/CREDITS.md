@@ -15,7 +15,8 @@ It stands on the work of others. None of their code is in it, except where it sa
 - **Vice Patch by HexAbyss** (MIT): its notes for mods that add lines to the pause menu, and where in the game that happens. That is how both get along.
 - **VICEHUSTLING, measurements by sylvester** (CC BY-NC 4.0): where the phone's display is on the screen. Patchbay started from those numbers and corrected them.
 - **Grand Theft Drone VI by LinuxStork** (GPL-3.0): which picture effect the game gives its drones.
-- **Kerosene by ACDevkit** (MIT): the names of police and guard models, by way of VISE's menu.
+- **Kerosene by ACDevkit** (MIT): the names of police and guard models, by way of VISE's menu, and which markers show up on the map in which colour.
+- **VI-CopBlips by IkBrian** (MIT): how a dot on the map goes along with a person. **ViceHook**'s notes say what does not work for that.
 - **ViceMenu**: its catalogue of the names of the game's things.
 - **gta6-runtime-hashes by shyncf-source**: the names of what people act out, by way of VISE's menu.
 - **vi-natives by ragetools**: what the game's calls for shops are named and take.

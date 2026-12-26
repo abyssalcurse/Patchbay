@@ -5,7 +5,7 @@ local NIL = string.rep("\0", 16)
 
 local function city(seed)
     math.randomseed(seed)
-    local g = { heard = {}, emits = {}, calls = {}, logs = {}, ents = {}, count = 0, down = {}, was = {}, store = {}, wanted = 0,
+    local g = { heard = {}, emits = {}, loud = {}, dots = {}, calls = {}, logs = {}, ents = {}, count = 0, down = {}, was = {}, store = {}, wanted = 0,
         drawing = false, drawn = 0, tick_cb = nil, hud_cb = nil, unload_cb = nil, fault = nil,
         frame = 0, sprites = {}, peak = 0, phone = false, tile = nil, opened = false, pad = {}, target = 5, rid = 1, sent = {} }
     local hud = {}
@@ -69,6 +69,10 @@ local function city(seed)
         ["TASK::IS_PED_CUFFED"] = function(h) return g.ents[h].cuffed == true end,
         ["TASK::TASK_COMBAT_PED"] = function(_, h) g.ents[h].dead = true end,
         ["ENTITY::IS_ENTITY_DEAD"] = function(h) return g.ents[h].dead == true end,
+        ["MAP::BLIP_ADD_FOR_COORDS"] = function(_, x, y, z) assert(x == x and y == y and z == z) g.dot = (g.dot or 300) + 1 g.dots[g.dot] = { x, y, z } return g.dot end,
+        ["MAP::SET_BLIP_SPRITE"] = function(id) assert(g.dots[id], "a picture for a dot that is gone") end,
+        ["MAP::SET_BLIP_COORDS"] = function(id, x, y, z) if not g.dots[id] then return false end g.dots[id] = { x, y, z } return true end,
+        ["MAP::REMOVE_BLIP"] = function(b) g.dots[buffer.readi32(b, 0)] = nil buffer.writei32(b, 0, 0) end,
         ["VEHICLE::GET_VEHICLE_ENGINE_HEALTH"] = function() return 1 end,
         ["HUD::_GET_ENTITY_RENDER_TARGET_ID"] = function() return g.target end,
         ["HUD::GET_DEFAULT_SCRIPT_RENDERTARGET_RENDER_ID"] = function() return 1 end,
@@ -204,6 +208,8 @@ local function city(seed)
         on_tick = function(f) g.tick_cb = f end, on_unload = function(f) g.unload_cb = f end,
         mm3_64 = mm3,
         joaat = function(t) return #t * 7919 end,
+        audio = { play_at = function(f, x, y, z, o) assert(x == x and y == y and z == z and o.volume > 0 and o.volume <= 1.5, "odd sound") table.insert(g.loud, { f, o.volume }) return #g.loud end,
+            play = function() return false end, stop = function(id) assert(type(id) == "number") g.stopped = id return true end },
         events = { on = function(name, f) g.heard[name] = f return 1 end, emit = function(name, v) g.emits[name] = v or true return 0 end },
         native = { available = function() return true end, call = native, resolve = function() return "0x0000000000000001" end,
             handle_valid = function(h) return type(h) == "string" and #h == 16 and h ~= NIL end },
@@ -246,6 +252,7 @@ local function city(seed)
         if name == "patchbay_screen" then return load_glow(vise) end
         if name == "patchbay_pads" then return load_pads(vise) end
         if name == "patchbay_jammer" then return load_jammer(vise, req) end
+        if name == "patchbay_tags" then return load_tags(vise) end
         assert(name == "ui_kit_draw", "unknown module " .. name)
         draw = draw or load_draw(vise, req)
         return draw
@@ -258,6 +265,11 @@ local function city(seed)
         for _ = 1, n or 1 do
             g.frame += 1
             table.clear(g.sprites)
+            -- The controller, as the plugin tells of it.
+            local bits, sum, s = { DPAD_UP = 1, DPAD_DOWN = 2, DPAD_LEFT = 4, DPAD_RIGHT = 8, START = 16, BACK = 32, LS = 64, RS = 128, LB = 256, RB = 512, A = 4096, B = 8192, X = 16384, Y = 32768 }, 0, g.sticks or {}
+            for k, down in g.pad do if down then sum += bits[k] or 0 end end
+            local text = tostring(sum) for _, k in { "LT", "RT", "LX", "LY", "RX", "RY" } do text ..= " " .. tostring(math.round((s[k] or 0) * 1000)) end
+            if g.heard["patchbay.pads"] then g.heard["patchbay.pads"](text .. " 1 0 0") end
             g.tick_cb(dt or 0.05)
             g.peak = math.max(g.peak, #g.sprites)
             g.was = table.clone(g.down)
@@ -454,6 +466,26 @@ test("the page for keys and buttons in the look of the game: over the whole scre
         press("BACKSPACE", "B") g.tick(3) assert(g.keys.page == nil and not g.S.deck and #g.sprites == 0, "it does not close") assert(g.calls_to("SET_TIME_SCALE", 1, 1) == 1, "time stays slow") assert(g.errors() == nil, g.errors())
         g.heard["patchbay.page"]("open") g.tick(8) assert(g.keys.page and g.calls_to("SET_TIME_SCALE", 1, 0.05) == 2, "a second time") g.unload_cb("reload") assert(g.calls_to("SET_TIME_SCALE", 1, 1) == 2, "time stays slow after unloading")
     end
+end)
+test("tags from the Kite: set, moved along, off with the person, and gone with the mod", function()
+    local g = city(1) for h in g.ents do if h ~= g.me and h ~= g.hand then g.ents[h] = nil g.count -= 1 end end
+    g.press("U") g.tick(20) assert(g.S.mode == "kite", "not flying") local function dots() local n = 0 for _ in g.dots do n += 1 end return n end
+    local function at(h) local e = g.ents[h] local dx, dy, dz = e.x - g.S.cx, e.y - g.S.cy, (e.z or 0) + 0.3 - g.S.cz g.S.yaw, g.S.pitch = math.atan2(-dx, dy), math.atan2(dz, math.sqrt(dx * dx + dy * dy)) g.tick(6) end
+    local a, b = g.add("ped", 2, 25), g.add("ped", -8, 28) g.tick(30) at(a) g.press("T") at(b) g.press("RIGHT") assert(dots() == 2, "dots: " .. dots())
+    g.ents[a].x = 5 g.tick(3) local found = false for _, d in g.dots do found = found or d[1] == 5 end assert(found, "the dot stays behind")
+    g.press("BACKSPACE") g.tick(20) assert(g.S.mode == nil and dots() == 2, "gone with the Kite's picture") g.ents[a].dead = true g.tick(20) assert(dots() == 1, "a dead one keeps the dot")
+    g.ents[b] = nil g.count -= 1 g.tick(5) assert(dots() == 0, "somebody who is gone keeps the dot") assert(g.errors() == nil, g.errors())
+    local c = g.add("ped", 0, 22) g.press("U") g.tick(30) at(c) g.press("T") assert(dots() == 1, "a third one") g.unload_cb("reload") assert(dots() == 0, "left behind by the mod")
+end)
+test("the volumes from the pause menu: told to the plugin, kept, and heard; nonsense changes nothing", function()
+    local g = city(1) g.tick(60) local list = g.emits["patchbay.sounds"]
+    assert(type(list) == "string" and string.find(list, "vol_radio|Dispatch|w|100|100|150|radio_check|100|", 1, true) and string.sub(list, 1, 26) == "radio|Radio Calls|s|1|1|1|", "the list: " .. tostring(list))
+    local set = g.heard["patchbay.volumes"] assert(set, "nobody listens") for _, odd in { "", "vol_radio|", "vol_radio|x", "vol_radio|-1", "vol_radio|151", "vol_radio|nan", "vol_radio|inf", "credits|7", "|" } do set(odd) end set(nil) set(5)
+    assert(g.save.vol_radio == 100 and g.save.radio == true and g.save.credits == 0, "nonsense counts")
+    g.save.panel = true g.press("B") g.tick(12) table.clear(g.loud) g.press("RIGHT") assert(#g.loud == 1 and math.abs(g.loud[1][2] - 0.3) < 1e-6, "as before: " .. #g.loud)
+    set("radio|0 vol_radio|40 vol_hacks|110 vol_app|50") g.tick(1) assert(g.save.radio == false and g.save.vol_radio == 40 and g.save.vol_hacks == 110 and g.save.vol_app == 50, "not set")
+    assert(g.store.save.vol_radio == 40 and string.find(g.emits["patchbay.sounds"], "radio|Radio Calls|s|0|1|1||0|", 1, true) == 1 and string.find(g.emits["patchbay.sounds"], "vol_app|App|v|50|100|150|", 1, true), "not kept, or the plugin does not know")
+    table.clear(g.loud) g.press("RIGHT") assert(#g.loud == 1 and math.abs(g.loud[1][2] - 0.15) < 1e-6, "the app at 50") set("vol_app|0") table.clear(g.loud) g.press("RIGHT") assert(#g.loud == 0, "0 is heard") assert(g.errors() == nil, g.errors())
 end)
 test("animals are skipped, cars found", function()
     local g = city(1) local dog = g.add("ped", 0, 9) g.ents[dog].animal = true local car = g.add("car", 1, 15) g.down.Z = true g.tick(8)
