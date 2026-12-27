@@ -7,9 +7,11 @@
 # It never touches files of VISE, of the game or of other mods, needs no administrator, and sends nothing about you or your PC.
 #
 # Without the menu: patchbay_setup.ps1 -Do install|update|uninstall [-Folder "<your VISE folder>"] [-Yes]
+# It looks for your runners on the desktop, in Documents and Downloads and on all drives. -LookIn "<folder>;<folder>" makes it look there instead.
 param(
 	[ValidateSet('menu', 'install', 'update', 'uninstall', 'none')][string]$Do = 'menu',
 	[string]$Folder = '',
+	[string]$LookIn = '',
 	[switch]$Yes # answers every question with what is suggested
 )
 $ErrorActionPreference = 'Stop'
@@ -47,12 +49,23 @@ function Get-LastRun([string]$path) {
 	if (Test-Path -LiteralPath $log -PathType Leaf) { (Get-Item -LiteralPath $log).LastWriteTime } else { [datetime]::MinValue }
 }
 
-# Looks through the places where people put it, three folders deep and for ten seconds at most. Only those where VISE has run, the last one first; if it has
-# not run anywhere, all of them.
+# The runner in a folder, by the name of its biggest program: Vodka for vodka.exe. Nothing if there is none, as in a VISE download that was only unpacked.
+function Get-Runner([string]$path) {
+	$all = @(Get-ChildItem -LiteralPath $path -Filter '*.exe' -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch '^(vise|unins|crash)|setup|install' } | Sort-Object Length -Descending)
+	$game = @($all | Where-Object { $_.BaseName -notmatch 'launcher' }) + $all
+	if ($game.Count -eq 0) { return '' }
+	$name = $game[0].BaseName -replace '[-_ ]*launcher$', ''
+	if ($name -ceq $name.ToLowerInvariant()) { $name = (Get-Culture).TextInfo.ToTitleCase($name) }
+	$name
+}
+
+# Looks through the places where people put it, three folders deep and for ten seconds at most. Those with a runner in them, or where VISE has run: the last one
+# first, and those where it did not run yet at the end. If there is no such folder, all of them.
 function Search-Vise([string[]]$tops) {
+	if ($tops.Count -eq 0 -and $LookIn -ne '') { $tops = $LookIn -split ';' }
 	$all = @(Search-Folders $tops)
-	$ran = @($all | Where-Object { (Get-LastRun $_) -gt [datetime]::MinValue } | Sort-Object { Get-LastRun $_ } -Descending)
-	if ($ran.Count -gt 0) { $ran } else { $all }
+	$good = @($all | Where-Object { (Get-LastRun $_) -gt [datetime]::MinValue -or (Get-Runner $_) -ne '' })
+	if ($good.Count -gt 0) { $good | Sort-Object { Get-LastRun $_ } -Descending } else { $all }
 }
 function Search-Folders([string[]]$tops) {
 	$began = Get-Date
@@ -87,28 +100,44 @@ function Select-Folder {
 	if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $dialog.SelectedPath } else { '' }
 }
 
-function Get-Vise {
-	if ($Folder -ne '') {
+function Get-Vise([switch]$Other) {
+	if ($Folder -ne '' -and -not $Other) {
 		if (Test-Vise $Folder) { return (Resolve-Path -LiteralPath $Folder).ProviderPath.TrimEnd('\') }
 		throw "This is not a VISE folder: $Folder. It has to have vise_core.dll, 'plugins' and 'scripts' in it."
 	}
+	# Started from the VISE folder itself: that one.
+	if (-not $Other -and (Test-Vise $here)) { return $here.TrimEnd('\') }
 	$known = @($here, (Split-Path -Parent $here))
 	if (Test-Path -LiteralPath $remembered) { $known += (Get-Content -LiteralPath $remembered -TotalCount 1) }
-	foreach ($path in $known) { if (Test-Vise $path) { return $path.TrimEnd('\') } }
-	Write-Line 'Looking for your VISE folder...'
-	$found = @(Search-Vise)
-	if ($found.Count -eq 1 -and (Confirm-That "Is it this one? $($found[0])")) { return $found[0] }
-	if ($found.Count -gt 1) {
-		Write-Line 'There is more than one. The one you played with last comes first.'
-		for ($i = 0; $i -lt $found.Count; $i++) { Write-Line "$($i + 1)  $($found[$i])" }
-		$pick = Read-Answer 'Which one? A number, or 0 to pick another folder [1]' '1'
-		if ($pick -match '^\d{1,3}$' -and [int]$pick -ge 1 -and [int]$pick -le $found.Count) { return $found[[int]$pick - 1] }
+	$known = @($known | Where-Object { Test-Vise $_ } | ForEach-Object { $_.TrimEnd('\') })
+	if ($Yes -and $known.Count -gt 0) { return $known[0] }
+	Write-Line 'Looking for your runners...'
+	$found = @()
+	foreach ($one in @(Search-Vise) + $known) { if ($one -and $found -notcontains $one) { $found += $one } }
+	$script:runners = $found.Count
+	if ($found.Count -eq 1 -and -not $Other -and ($known.Count -eq 1 -or (Confirm-That "Is it this one? $($found[0])"))) { return $found[0] }
+	if ($found.Count -gt 1 -or ($Other -and $found.Count -gt 0)) {
+		Write-Line 'These have VISE. The one you played with last comes first.'
+		Write-Host ''
+		for ($i = 0; $i -lt $found.Count; $i++) {
+			$name = Get-Runner $found[$i]
+			$has = Get-VersionIn (Join-Path $found[$i] 'scripts')
+			$about = if ($null -eq $has) { 'no Patchbay yet' } else { "has Patchbay $has" }
+			if ((Get-LastRun $found[$i]) -eq [datetime]::MinValue) { $about += ', not played with VISE yet' }
+			Write-Line "$($i + 1)  $(if ($name -ne '') { $name } else { Split-Path -Leaf $found[$i] })  ($about)" 'White'
+			Write-Line "   $($found[$i])"
+		}
+		Write-Line '0  Another folder' 'White'
+		Write-Host ''
+		do { $pick = Read-Answer 'Which one? Type its number and press Enter [1]' '1' } until ($pick -match '^\d{1,3}$' -and [int]$pick -le $found.Count)
+		Write-Host ''
+		if ([int]$pick -ge 1) { return $found[[int]$pick - 1] }
 	}
 	if ($Yes) { throw 'Your VISE folder was not found. Say where it is with -Folder "<path>".' }
 	Write-Line 'Pick your VISE folder in the window that opens. It may be behind this one.'
 	$picked = Select-Folder
 	if (Test-Vise $picked) { return $picked.TrimEnd('\') }
-	throw "That is not a VISE folder. It has to have vise_core.dll, 'plugins' and 'scripts' in it. If VISE is not installed yet: https://github.com/letilav0/VISE"
+	throw "That is not a VISE folder. It has to have vise_core.dll, 'plugins' and 'scripts' in it. If VISE is not installed there yet: https://github.com/letilav0/VISE"
 }
 
 # ---- what is there
@@ -171,7 +200,11 @@ function Install-Patchbay([string]$from, [string]$vise) {
 		if (-not (Confirm-That 'Install it all the same?' $false)) { return $false }
 	}
 	if ($null -ne $old -and $old -gt $new -and -not (Confirm-That "You have $old, which is newer than this one, $new. Go back to $new?" $false)) { return $false }
-	if ((Get-LastRun $vise) -eq [datetime]::MinValue) { Write-Line 'VISE has not run in this folder yet: there is no vise.log. If the mod does not show up, this is the wrong folder.' 'Yellow' }
+	if ((Get-LastRun $vise) -eq [datetime]::MinValue) {
+		$runner = Get-Runner $vise
+		if ($runner -ne '') { Write-Line "You have not played with VISE in $runner yet. If Patchbay does not show up there, see first that VISE does." 'Yellow' }
+		else { Write-Line 'VISE has not run in this folder yet: there is no vise.log. If the mod does not show up, this is the wrong folder.' 'Yellow' }
+	}
 	Wait-Closed $vise
 	# The old files wait in a folder of their own until all of the new ones are in place.
 	$kept = Join-Path ([IO.Path]::GetTempPath()) ('patchbay-' + [guid]::NewGuid().ToString('N'))
@@ -277,7 +310,7 @@ function Uninstall-Patchbay([string]$vise) {
 		if ((Test-Path -LiteralPath $path) -and @(Get-ChildItem -LiteralPath $path -Force).Count -eq 0) { Remove-Item -LiteralPath $path -Force }
 	}
 	foreach ($name in $setup) { Remove-Item -LiteralPath (Join-Path $vise $name) -Force -ErrorAction SilentlyContinue }
-	if (Test-Path -LiteralPath $remembered) {
+	if ((Test-Path -LiteralPath $remembered) -and (Get-Content -LiteralPath $remembered -TotalCount 1) -eq $vise) {
 		$place = Split-Path -Parent $remembered
 		Remove-Item -LiteralPath $remembered -Force -ErrorAction SilentlyContinue
 		if (@(Get-ChildItem -LiteralPath $place -Force).Count -eq 0) { Remove-Item -LiteralPath $place -Force -ErrorAction SilentlyContinue }
@@ -289,21 +322,20 @@ function Uninstall-Patchbay([string]$vise) {
 
 # ---- the menu
 
-function Show-Menu {
-	Write-Host ''
-	Write-Line 'PATCHBAY SETUP' 'Green'
-	Write-Line 'by @abyssalcurse. Single player only.'
-	Write-Host ''
-	$vise = Get-Vise
+function Show-Menu([switch]$Other) {
+	$vise = Get-Vise -Other:$Other
+	$runner = Get-Runner $vise
 	$packed = if ($here -ne $vise -and (Test-Path -LiteralPath (Join-Path $here 'scripts\patchbay.luau'))) { Get-VersionIn (Join-Path $here 'scripts') } else { $null }
 	$old = Get-VersionIn (Join-Path $vise 'scripts')
+	if ($runner -ne '') { Write-Line "Runner:            $runner" 'White' }
 	Write-Line "Your VISE folder:  $vise"
 	Write-Line ('Installed:         ' + $(if ($null -eq $old) { 'not yet' } else { "Patchbay $old" }))
 	Write-Host ''
 	if ($null -ne $packed) { Write-Line ("1  " + $(if ($null -eq $old) { "Install Patchbay $packed" } elseif ($packed -gt $old) { "Update to Patchbay $packed, from this folder" } else { "Install Patchbay $packed again" })) 'White' }
 	Write-Line '2  Look for a newer version on GitHub, and install it' 'White'
 	if ($null -ne $old) { Write-Line '3  Uninstall' 'White' }
-	Write-Line '4  Close' 'White'
+	Write-Line '4  Another runner' 'White'
+	Write-Line '5  Close' 'White'
 	Write-Host ''
 	$suggested = if ($null -ne $packed) { '1' } else { '2' }
 	$pick = Read-Answer "Type a number and press Enter [$suggested]" $suggested
@@ -311,25 +343,38 @@ function Show-Menu {
 	if ($pick -eq '1' -and $null -ne $packed) { $null = Install-Patchbay $here $vise }
 	elseif ($pick -eq '2') { $null = Update-Patchbay $vise }
 	elseif ($pick -eq '3' -and $null -ne $old) { $null = Uninstall-Patchbay $vise }
+	elseif ($pick -eq '4') { Show-Menu -Other }
 	else { Write-Line 'Nothing was changed.' }
 }
 
 if ($Do -eq 'none') { return } # for the test, which only wants the functions
 $code = 0
-try {
-	if ($Do -eq 'menu') { Show-Menu }
-	else {
-		$vise = Get-Vise
-		$good = if ($Do -eq 'install') { Install-Patchbay $here $vise } elseif ($Do -eq 'update') { Update-Patchbay $vise } else { Uninstall-Patchbay $vise }
-		if (-not $good) { Write-Line 'Nothing was changed.'; $code = 1 }
-	}
-} catch {
-	Write-Host ''
-	Write-Line $_.Exception.Message 'Red'
-	$code = 1
-}
+$runners = 0
+$again = $false
 if ($Do -eq 'menu') {
 	Write-Host ''
-	$null = Read-Host '  Press Enter to close'
+	Write-Line 'PATCHBAY SETUP' 'Green'
+	Write-Line 'by @abyssalcurse. Single player only.'
+	Write-Host ''
 }
+do {
+	try {
+		if ($Do -eq 'menu') { Show-Menu -Other:$again }
+		else {
+			$vise = Get-Vise
+			$good = if ($Do -eq 'install') { Install-Patchbay $here $vise } elseif ($Do -eq 'update') { Update-Patchbay $vise } else { Uninstall-Patchbay $vise }
+			if (-not $good) { Write-Line 'Nothing was changed.'; $code = 1 }
+		}
+	} catch {
+		Write-Host ''
+		Write-Line $_.Exception.Message 'Red'
+		$code = 1
+	}
+	$again = $false
+	if ($Do -eq 'menu') {
+		Write-Host ''
+		if ($runners -gt 1) { $again = (Read-Host '  Press Enter to close, or type R for another runner') -match '^\s*r' } else { $null = Read-Host '  Press Enter to close' }
+		Write-Host ''
+	}
+} while ($again)
 exit $code

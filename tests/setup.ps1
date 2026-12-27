@@ -32,9 +32,12 @@ try {
 	}
 	# Everything in a folder and what is in it, as one text.
 	function Get-State([string]$path) { (Get-ChildItem -LiteralPath $path -Recurse -Force -File | Sort-Object FullName | ForEach-Object { $_.FullName.Substring($path.Length) + ' ' + (Get-FileHash -LiteralPath $_.FullName).Hash }) -join "`n" }
-	function Start-Setup([string]$from, [string[]]$with, [string]$typed = '') {
+	# It never looks for runners on the PC itself: the menu could install into a real one.
+	$nowhere = Join-Path $work 'nowhere'; $null = New-Item -ItemType Directory $nowhere
+	function Start-Setup([string]$from, [string[]]$with, [string]$typed = '', [string]$look = $nowhere) {
+		$with = @($with) + @('-LookIn', $look)
 		$cmd = Join-Path $from 'Patchbay SETUP.cmd'
-		$line = ($with | ForEach-Object { if ($_ -match '[ &]') { '"' + $_ + '"' } else { $_ } }) -join ' '
+		$line = ($with | ForEach-Object { if ($_ -match '[ &;]') { '"' + $_ + '"' } else { $_ } }) -join ' '
 		$info = New-Object Diagnostics.ProcessStartInfo 'cmd.exe', "/d /s /c `"`"$cmd`" $line`""
 		$info.UseShellExecute = $false; $info.RedirectStandardInput = $true; $info.RedirectStandardOutput = $true; $info.RedirectStandardError = $true; $info.CreateNoWindow = $true
 		$run = [Diagnostics.Process]::Start($info)
@@ -63,7 +66,7 @@ try {
 	Check ((Get-State $vise).Length -gt $whole.Length -and [IO.File]::ReadAllText((Join-Path $vise 'scripts\.data\patchbay.json')) -eq '{"mine":1}') 'the settings'
 	$was = Get-State $vise
 	$r = Start-Setup $pack @() "9`r`n`r`n"; Check ($r.Text -match 'Nothing was changed' -and (Get-State $vise) -eq $was) 'a wrong number does something'
-	$r = Start-Setup $vise @() "4`r`n`r`n"; Check ($r.Text -match '2  Look for a newer' -and $r.Text -match '3  Uninstall' -and $r.Text -notmatch '1  ' -and (Get-State $vise) -eq $was) "the menu in the VISE folder: $($r.Text)"
+	$r = Start-Setup $vise @() "5`r`n`r`n"; Check ($r.Text -match '2  Look for a newer' -and $r.Text -match '3  Uninstall' -and $r.Text -notmatch '1  ' -and (Get-State $vise) -eq $was) "the menu in the VISE folder: $($r.Text)"
 
 	# While the game runs, nothing is written.
 	$held = [IO.File]::Open((Join-Path $vise 'plugins\patchbay-panel.asi'), 'Open', 'Read', 'Read')
@@ -118,6 +121,27 @@ try {
 	$names = { (@(Search-Vise @($many)) | ForEach-Object { $_.Substring($many.Length + 1) }) -join ', ' }; Check ((& $names) -eq 'b\played, c\d\played long ago') "which folder: $(& $names)"
 	Remove-Item (Join-Path $many 'b\played\vise.log'), (Join-Path $many 'c\d\played long ago\vise.log'); Check ((& $names) -match 'VISE bundle' -and @(Search-Vise @($many)).Count -eq 3) "VISE ran nowhere: $(& $names)"
 	$r = Start-Setup $pack @('-Do', 'install', '-Folder', (Join-Path $many 'b\played'), '-Yes'); Check ($r.Code -eq 0 -and $r.Text -match 'VISE has not run in this folder yet') "a folder where VISE did not run: $($r.Text)"
+
+	# Several runners: a list with their names, the one played last first, and none of the downloads that were only unpacked. Nothing happens to the others.
+	$ours = Get-VersionIn (Join-Path $pack 'scripts'); $games = Join-Path $work 'games'; $null = New-Item -ItemType Directory $games
+	foreach ($n in 'Vodka', 'New folder (5)', 'VISE-Runner-Bundle') { Move-Item (New-Vise ('game-' + [guid]::NewGuid().ToString('N'))) (Join-Path $games $n) }
+	$vodka = Join-Path $games 'Vodka'; $tequila = Join-Path $games 'New folder (5)'
+	foreach ($n in 'Vodka\vodka.exe', 'New folder (5)\tequila.exe') { [IO.File]::WriteAllText((Join-Path $games $n), 'x' * 900) }
+	foreach ($n in 'Vodka\vodka-launcher.exe', 'New folder (5)\tequila-launcher.exe') { [IO.File]::WriteAllText((Join-Path $games $n), 'x' * 90) }
+	Remove-Item -LiteralPath (Join-Path $tequila 'vise.log'), (Join-Path $games 'VISE-Runner-Bundle\vise.log')
+	Check ((Get-Runner $vodka) -eq 'Vodka' -and (Get-Runner $tequila) -eq 'Tequila' -and (Get-Runner (Join-Path $games 'VISE-Runner-Bundle')) -eq '') 'the names of the runners'
+	Remove-Item -LiteralPath (Join-Path $env:APPDATA 'Patchbay') -Recurse; $null = Start-Setup $pack @('-Do', 'install', '-Folder', $vodka, '-Yes'); $was = Get-State $vodka
+	$note = { Get-Content -LiteralPath (Join-Path $env:APPDATA 'Patchbay\folder.txt') }
+	$r = Start-Setup $pack @() "2`r`n1`r`n`r`n" $games
+	Check ($r.Text -match "1  Vodka  \(has Patchbay $ours\)" -and $r.Text -match '2  Tequila  \(no Patchbay yet, not played with VISE yet\)' -and $r.Text -notmatch 'Runner-Bundle' -and $r.Text -match 'Runner: +Tequila') "the list: $($r.Text)"
+	Check ($r.Text -match 'is installed\.' -and $r.Text -match 'not played with VISE in Tequila yet' -and (Get-VersionIn (Join-Path $tequila 'scripts')) -eq $ours -and (Get-State $vodka) -eq $was -and (& $note) -eq $tequila) "into the second one: $($r.Text)"
+	$r = Start-Setup $next @() "2`r`n1`r`nr`r`n1`r`n1`r`n`r`n" $games; Check ((Get-VersionIn (Join-Path $tequila 'scripts')) -eq [version]'99.1.0' -and (Get-VersionIn (Join-Path $vodka 'scripts')) -eq [version]'99.1.0' -and (& $note) -eq $vodka) "one after the other: $($r.Text)"
+	$r = Start-Setup $next @('-Do', 'install') "7`r`nx`r`n2`r`n" $games; Check ($r.Code -eq 0 -and $r.Text -match 'installed again' -and (& $note) -eq $tequila) "without the menu it asks too: $($r.Text)"
+	$r = Start-Setup $next @('-Do', 'install', '-Yes') '' $games; Check ($r.Code -eq 0 -and $r.Text -notmatch 'Looking for' -and (& $note) -eq $tequila) "with -Yes it takes the one it knows: $($r.Text)"
+	$r = Start-Setup $vodka @() "4`r`n2`r`n5`r`n`r`n" $games; Check ($r.Text -match 'Runner: +Vodka' -and $r.Text -match 'Runner: +Tequila' -and $r.Text -match 'Nothing was changed') "from one runner to the other: $($r.Text)"
+	$r = Start-Setup $vodka @() "3`r`ny`r`ny`r`n`r`n" $games; Check ($null -eq (Get-VersionIn (Join-Path $vodka 'scripts')) -and (Get-VersionIn (Join-Path $tequila 'scripts')) -eq [version]'99.1.0' -and (& $note) -eq $tequila) "uninstalled from one, the other stays: $($r.Text)"
+	$r = Start-Setup $pack @() "`r`n`r`n`r`n" (Join-Path $games 'New folder (5)'); Check ($r.Text -notmatch 'Which one' -and $r.Text -match 'Runner: +Tequila') "only one, and it is known: $($r.Text)"
+	$null = Start-Setup $next @('-Do', 'install', '-Folder', $vise, '-Yes')
 
 	# Uninstall from the VISE folder itself: settings and drone stay, then all of it. Then only what others put there is left.
 	foreach ($f in 'mods\stream\addon\patchbay_kite_body.zdr', 'mods\stream\addon\patchbay_kite_body.ztyp', 'mods\textures\patchbay_kite\patchbay_kite_body.dgtex') { $null = New-Item -ItemType Directory -Force (Split-Path -Parent (Join-Path $vise $f)); [IO.File]::WriteAllText((Join-Path $vise $f), 'drone') }

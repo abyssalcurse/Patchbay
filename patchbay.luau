@@ -1,4 +1,4 @@
--- PATCHBAY 0.71.2 - a city-hacking mod for VISE Luau (single-player only).
+-- PATCHBAY 0.71.3 - a city-hacking mod for VISE Luau (single-player only).
 -- By @abyssalcurse, MIT license. Original code, names and interface. Contains no game files.
 --
 -- Phone       open the Patchbay app (lib/patchbay_app.luau): arrows or d-pad to move, Enter or A to run, Backspace or B to close
@@ -6108,4 +6108,4 @@ if save.screen_state == "?" then
 	write_save()
 end
 S.charge = CHARGE
-log("0.71.2 loaded; " .. (save.tap_scan and "tap " or "hold ") .. ctl.say("scan") .. " or press " .. ctl.scan_names() .. " to scan, open the app on the phone")
+log("0.71.3 loaded; " .. (save.tap_scan and "tap " or "hold ") .. ctl.say("scan") .. " or press " .. ctl.scan_names() .. " to scan, open the app on the phone")

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.71.3
+- **The setup asks which runner:** with more than one on your PC, `Patchbay SETUP.cmd` lists them by name, Vodka or Tequila for example, with the Patchbay each one has, and you pick. Until now it went on with the one it knew, and never showed a runner that VISE had not run with yet.
+- When it is done, `R` takes you back to the list, for the next one. In the menu it is `4`.
+- Nothing else has changed: the mod itself is that of 0.71.2.
+
 ## 0.71.2
 - **Presses that come late or get lost while Patchbay runs:** if its plugin was not loaded, 0.71.1 still had VISE look for your controller, and that could take presses away from the game. Now it never does. Without the plugin a controller's buttons still work in Patchbay, its sticks do not, and the game tells you that the plugin is missing.
 - **Cash machines** say how much you have with every bundle you pick up, not only when the last one is gone.

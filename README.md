@@ -44,16 +44,17 @@ is free. Hacking costs power, which comes back by itself, and leaves a trace: le
 
 ### The easy way
 
-1. **Download** `Patchbay-0.71.2.zip` from the [newest release](https://github.com/abyssalcurse/Patchbay/releases/latest). Not "Source code": that is for modders.
+1. **Download** `Patchbay-0.71.3.zip` from the [newest release](https://github.com/abyssalcurse/Patchbay/releases/latest). Not "Source code": that is for modders.
 2. **Close the game.**
 3. **Right-click the zip, choose "Extract All..."**, and click Extract. A folder opens.
-4. **Double-click `Patchbay SETUP.cmd`** in it and press Enter. It finds your VISE folder, shows it to you, and puts everything in its place.
+4. **Double-click `Patchbay SETUP.cmd`** in it and press Enter. It finds your VISE folder, shows it to you, and puts everything in its place. You have more than one runner? Then it lists them, and you type the number of
+   the one you want. VISE has to be installed in it first.
 5. **Start the game** and load your story.
 
 Windows may say that it "protected your PC", because the script is not signed. Click **More info**, then **Run anyway**. It is plain text: open `patchbay_setup.ps1` in the editor to read what it
 does. It touches only files of Patchbay, needs no administrator, and goes online only when you ask it for a newer version. You would rather not? By hand works just as well, see below.
 
-**Update:** `Patchbay SETUP.cmd` is in your VISE folder now. Double-click it and type `2`: it gets the newest version from here, checks it, and installs it. Your settings stay.
+**Update:** `Patchbay SETUP.cmd` is in your VISE folder now. Double-click it and type `2`: it gets the newest version from here, checks it, and installs it. Your settings stay. For another runner type `4`.
 
 **Uninstall:** the same file, `3`. It first shows what it deletes, and asks about your settings.
 
@@ -89,7 +90,7 @@ Nothing? Open `vise.log` with the editor and search for `patchbay`. These two li
 
 ```
 patchbay-panel: ... ready
-patchbay: 0.71.2 loaded; ...
+patchbay: 0.71.3 loaded; ...
 ```
 
 ### If something does not work
@@ -97,6 +98,7 @@ patchbay: 0.71.2 loaded; ...
 | What you see | What to do |
 |---|---|
 | No line with `patchbay` in `vise.log` | The files are in the wrong place, mostly one folder too deep. Run the setup again, or compare with the picture under "By hand" |
+| A runner is not in the list of the setup | VISE is not installed in it yet, or its folder is far down in others: type `0` and pick it yourself |
 | `vise.log` is missing, or has an old date | VISE itself does not start. Have a look at its page first |
 | `no app`, `no cameras`, `no safes`, `no cash machines`, or a message "copy the whole lib folder" | Files are missing or old. Run the setup again, or copy the whole `scripts` folder again |
 | "Needs the new patchbay-panel.asi" when you disarm an alarm | The plugin is missing or old. Some virus scanners take `.asi` files away: look into its quarantine, then copy `plugins` again |
