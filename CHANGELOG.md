@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.71.2
+- **Presses that come late or get lost while Patchbay runs:** if its plugin was not loaded, 0.71.1 still had VISE look for your controller, and that could take presses away from the game. Now it never does. Without the plugin a controller's buttons still work in Patchbay, its sticks do not, and the game tells you that the plugin is missing.
+- **Cash machines** say how much you have with every bundle you pick up, not only when the last one is gone.
+- **Squad cars come with siren and lights** when you call the police on somebody. The game call used for it until now did nothing.
+- **Passers-by no longer get arrested too** when you call the police on somebody next to them. People in this game give themselves up when police with drawn guns are close; now those around are told not to, and whoever kneels all the same gets up again and runs.
+- Checked against VISE 1.1.0: its source, and all tests with its libraries.
+- Only the scripts have changed. `patchbay-panel.asi` is still 2.15.
+
 ## 0.71.1
 - **Could not move, or open the phone or the map, while Patchbay went on working?** This is for you. To find controllers, Patchbay had VISE look for one all the time, and where none was found, VISE read the input that was meant for the game. This could happen to anybody without an Xbox controller connected. Patchbay now reads controllers from Windows itself and leaves the game's input alone.
 - It also no longer looks at every key all the time, which could take presses away from other mods, and VISE's keyboard plugin no longer takes a controller that lies around for one in your hands.

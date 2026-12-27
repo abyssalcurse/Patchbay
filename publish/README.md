@@ -105,7 +105,8 @@ patchbay: VERSION loaded; ...
 | The page in the pause menu has no SOUND | The plugin or the scripts are older than 0.70.0. Run the setup again, or copy both folders |
 | The pause menu has a second "Settings", and "Mods" and "Exit game" of Vice Patch are gone | That is Patchbay 0.69.0. Update to 0.69.1 or later |
 | The scanner does not open | Put your phone away first. On a controller `LB` + d-pad left always works (`L1` on PlayStation), whatever is set |
-| You cannot move, or open the phone or the map, but Patchbay still works | Update to 0.71.1 or later, both the `scripts` and the `plugins` folder. If it is still so, write `game_input_fallback = off` below `[vise]` in `vise.ini`, start the game again, and tell us with your `vise.log` whether that helped |
+| You cannot move, or open the phone, the map or the weapon wheel, or the game reacts late, but Patchbay still works | Update to 0.71.2 or later, both the `scripts` and the `plugins` folder. If it is still so, another mod may be doing the same: write `game_input_fallback = off` below `[vise]` in `vise.ini`, start the game again, and tell us with your `vise.log` whether that helped. Other mods may then not hear a PlayStation controller any more; if so, take the line out again |
+| "Your controller's sticks do not work in Patchbay" | The plugin is not loaded: copy the `plugins` folder again. VISE before 1.0.0 only has room for a few plugins that run all the time, so if you have a lot of them, update VISE or take one out. Some virus scanners take `.asi` files away |
 | The controller does nothing in Patchbay, but works in the game | Update both the `scripts` and the `plugins` folder, as controllers that earlier versions missed are found since 0.67. Then look for lines with `controller:` in `vise.log`: they say how yours is heard. If it says `only the game hears it`, buttons work but sticks do not. If you once wrote `game_input_fallback = on` into `vise.ini` because it said so here, take that line out again. If it says the buttons `count as keys`, switch off Steam Input for the game or its launcher |
 | You have a lot of scripts, and Patchbay is not loaded | VISE runs only so many at once. In `vise.ini`, under `[luau]`, raise `max_scripts` |
 | The game went down | Copy `vise.log` somewhere **before** you start again, as it is written anew each time, and send it with your report. Patchbay leaves out what it was just trying, so the next start should be fine |
@@ -164,7 +165,7 @@ opens, switch off the police trace, and more.
   game build first and does nothing on another one. Some virus scanners do not like any `.asi` file; its source is in `panel/`, with the script that builds it.
 - **Other mods** that change shops' alarms, or use the same keys, can get in its way. With Vice Patch it shares the pause menu: Patchbay, Mods and Exit game stand side by side.
 - Not everything has been tried in every place yet. If something does not work, see [If something does not work](#if-something-does-not-work).
-- Without the plugin (`plugins\patchbay-panel.asi`) the rest still works, but shops' alarms cannot be switched off.
+- Without the plugin (`plugins\patchbay-panel.asi`) the rest still works, but shops' alarms cannot be switched off, a controller's sticks do nothing in Patchbay, and there is no page in the pause menu.
 
 ## A better looking Kite
 

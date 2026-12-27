@@ -7,13 +7,14 @@
 --           the others have not brought a single press, and only believed once a button was held there that they knew nothing of. Has no sticks.
 --   VISE    reads one controller, the first it finds: PlayStation and Nintendo ones through SDL, else Xbox ones, else what the game was given.
 --
--- VISE is only asked where it is known to find one, because of that last "else": from the first question on it looks on every tick, and without a controller of SDL or Windows it
--- takes readings from the game's own input, which are then missing in the game: VISE's own remark on it is in core/include/vise/game_input_pad.hpp. Up to 0.71.0 it was asked all the
--- time, and players reported that they could not walk or open the phone or the map any more, while the mod went on hearing them (2026-12-25).
+-- VISE is only asked where the plugin has seen one that it will find, because of that last "else": one question is enough, and it looks on every tick for the rest of the session.
+-- Without a controller of SDL or Windows it takes readings from the game's own input, which are then missing in the game: VISE's own remark on it is in
+-- core/include/vise/game_input_pad.hpp. Up to 0.71.0 it was asked all the time, and players reported that they could not walk or open the phone or the map any more, while the mod went
+-- on hearing them (2026-12-25). 0.71.1 still asked where the plugin was missing and the game heard a controller. Now only the buttons work there, and the player is told why.
 --
 -- Used in place of vise.input, with the same names.
 
-local Pads = { version = 4, NAMES = { "A", "B", "X", "Y", "LB", "RB", "LS", "RS", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT" }, by = nil, presses = 0, fell = {} }
+local Pads = { version = 5, NAMES = { "A", "B", "X", "Y", "LB", "RB", "LS", "RS", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT" }, by = nil, presses = 0, fell = {} }
 
 local BIT = { DPAD_UP = 1, DPAD_DOWN = 2, DPAD_LEFT = 4, DPAD_RIGHT = 8, START = 16, BACK = 32, LS = 64, RS = 128, LB = 256, RB = 512, A = 4096, B = 8192, X = 16384, Y = 32768 }
 local AXIS = { LT = 2, RT = 3, LX = 4, LY = 5, RX = 6, RY = 7 }
@@ -27,7 +28,7 @@ local KINDS = { [0] = "xbox", [1] = "dualsense", [2] = "dualshock" }
 local all = nil -- from the plugin: buttons as one number, the triggers and sticks in thousandths, 1 if one of them can be touched, and which kind was used last
 local game = { down = {}, up = {}, alone = {}, family = {}, turn = 0, trusted = false, off = false }
 local kit, clock = nil, 0
--- heard: the plugin is there. sdl: SDL has a controller that the plugin does not read itself. alone: there is no plugin, and the game hears a controller.
+-- heard: the plugin is there. sdl: SDL has a controller that the plugin does not read itself. alone: there is no plugin, and the player knows.
 local known = { heard = false, sdl = false, alone = false, told = false }
 
 pcall(function()
@@ -49,10 +50,10 @@ Pads.start = function(given) kit = given end
 
 -- Whether VISE finds a controller without reaching for the game's input.
 local function may_ask()
-	if not known.sdl and not known.alone then return false end
+	if not known.sdl then return false end
 	if not known.told and kit ~= nil then
 		known.told = true
-		kit.log("controller: VISE is asked for it too, as " .. (known.sdl and "SDL has one that the plugin does not read" or "there is no plugin to read it"))
+		kit.log("controller: VISE is asked for it too, as SDL has one that the plugin does not read")
 	end
 	return true
 end
@@ -185,7 +186,11 @@ end
 
 -- Every tick, before anything is read. Where a keyboard plays the controller, the game's actions come from that.
 Pads.tick = function(dt)
-	if not known.heard and game.trusted and clock > 10 then known.alone = true end -- the plugin speaks up within two seconds
+	if not known.heard and not known.alone and game.trusted and clock > 10 and kit ~= nil then -- the plugin speaks up within two seconds
+		known.alone = true
+		kit.log("controller: buttons only, as the plugin is not there. Copy plugins\\patchbay-panel.asi and start the game again")
+		pcall(vise.gameui.notice, "tip", "Patchbay", "Your controller's sticks do not work in Patchbay: its plugin is missing. Copy patchbay-panel.asi into the plugins folder and start the game again.", nil, 12)
+	end
 	if game.off or kit == nil then return end
 	game.turn = game.turn % 6 + 1
 	local family, whole = (game.turn - 1) % 3 + 1, game.trusted or kit.busy()

@@ -87,9 +87,29 @@ local function choose()
 	kit.log("cash machine: " .. (bundle and "bundles are model " .. bundle or "no bundle fits, so it pays right into the wallet"))
 end
 
+-- Says how much it is by now, on one line that counts up. Not only at the end: that is when the last bundle is gone, up to a minute and a half later.
+local function tell(job)
+	-- Without a display of its own the game says it, one after the other for 4 s each, so there it waits until no more is picked up.
+	if kit.ctl.plain() and job.due == nil or job.due ~= nil and kit.S.clock < job.due then
+		job.due = kit.S.clock + 1.5
+		return
+	end
+	job.due = nil
+	local said = kit.S.toasts
+	for i = #said, 1, -1 do
+		if said[i] == job.said then table.remove(said, i) end
+	end
+	if job.got > 0 then kit.toast("You got $" .. job.got .. " in cash" .. (job.lost > 0 and ", others $" .. job.lost or ""))
+	else kit.toast("Others got $" .. job.lost, true) end
+	job.said = said[#said]
+end
+
 local function earn(job, amount)
 	local ok, balance = kit.call("VISE::_ADD_CASH", "u32,i64->i64", WALLET, amount)
-	if ok and type(balance) == "number" and balance >= 0 or kit.pay(amount) then job.got = job.got + amount end
+	if ok and type(balance) == "number" and balance >= 0 or kit.pay(amount) then
+		job.got = job.got + amount
+		tell(job)
+	end
 end
 
 local function worth(job) return 40 + math.random(0, 12) * 5 * job.p.level end -- of one bundle
@@ -98,7 +118,7 @@ local function begin(p, me)
 	choose()
 	local fx, fy = front(p)
 	local many = 6 + p.level * 2
-	local job = { p = p, fx = fx, fy = fy, left = many, many = many, lying = 0, asked = {}, got = 0, lost = 0, t = 0, next = 0, people = {} }
+	local job = { p = p, fx = fx, fy = fy, left = many, many = many, asked = {}, got = 0, lost = 0, from = kit.S.clock, next = 0, people = {} }
 	-- The ground in front of it: the lowest of three spots, as somebody may stand there.
 	for i = -1, 1 do
 		local x, y = p.x + fx * 1.1 - fy * i * 0.8, p.y + fy * 1.1 + fx * i * 0.8
@@ -111,8 +131,9 @@ local function begin(p, me)
 	end
 	p.empty, p.till = true, kit.S.clock + REFILL
 	if not bundle then
+		job.left = 0
 		earn(job, many * 40 * (p.level + 1))
-		kit.toast("It pays out: $" .. job.got)
+		table.insert(Atms.jobs, job)
 		return
 	end
 	kit.toast("It pays out: grab the cash")
@@ -245,6 +266,7 @@ Atms.tend = function(dt)
 					gone(i)
 					table.remove(people, n)
 					it.job.lost = it.job.lost + it.worth
+					tell(it.job)
 				end
 			end
 		end
@@ -252,15 +274,14 @@ Atms.tend = function(dt)
 	for i = #Atms.jobs, 1, -1 do
 		local job, lying = Atms.jobs[i], false
 		pay_out(job)
+		if job.due ~= nil and kit.S.clock >= job.due then tell(job) end
 		for _, it in ipairs(Atms.loot) do lying = lying or it.job == job end
 		if lying then
 			kit.call("GRAPHICS::DRAW_LIGHT_WITH_RANGE", "v3,i32,i32,i32,f32,f32->", job.p.x + job.fx * 1.2, job.p.y + job.fy * 1.2, job.ground + 0.5, 90, 235, 120, 0.8, 3.5)
-		elseif job.left == 0 and #job.asked == 0 then
+		elseif job.left == 0 and #job.asked == 0 and job.due == nil then
 			table.remove(Atms.jobs, i)
-			kit.log("cash machine: " .. job.p.id .. ", $" .. job.got .. " for you, $" .. job.lost .. " for others")
-			if job.got > 0 then kit.toast("You got $" .. job.got .. " in cash" .. (job.lost > 0 and ", others $" .. job.lost or ""))
-			elseif job.lost > 0 then kit.toast("Others got it all: $" .. job.lost, true)
-			else kit.toast("The cash is gone", true) end
+			kit.log("cash machine: " .. job.p.id .. ", $" .. job.got .. " for you, $" .. job.lost .. " for others, done after " .. math.floor(kit.S.clock - job.from) .. " s")
+			if job.got == 0 and job.lost == 0 then kit.toast("The cash is gone", true) end -- all else has been said by now
 		end
 	end
 end

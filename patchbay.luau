@@ -1,4 +1,4 @@
--- PATCHBAY 0.71.1 - a city-hacking mod for VISE Luau (single-player only).
+-- PATCHBAY 0.71.2 - a city-hacking mod for VISE Luau (single-player only).
 -- By @abyssalcurse, MIT license. Original code, names and interface. Contains no game files.
 --
 -- Phone       open the Patchbay app (lib/patchbay_app.luau): arrows or d-pad to move, Enter or A to run, Backspace or B to close
@@ -9,10 +9,8 @@
 -- C           the Kite's cell jammer (lib/patchbay_jammer.luau)
 -- Backspace   leave a camera, remote drive or lock
 --
--- Written in the part of Luau that plain Lua also accepts, so tests/run.js can run it.
--- Everything runs inside on_tick. Drawing goes through ui_kit_draw, the library VISE installs, which
--- draws in the game's own frame, so it works with frame generation on. If that library cannot draw,
--- the mod uses text mode: the game's own subtitles and tips, and a typed code instead of a lock.
+-- Written in the part of Luau that plain Lua also accepts, so tests/run.js can run it. Everything runs inside on_tick.
+-- Drawing goes through VISE's ui_kit_draw, in the game's own frame. If it cannot draw: the game's subtitles and tips.
 -- Cameras, alarm panels, safes, locks, letters and more are in lib/, the sounds in patchbay_sounds.
 
 -- As they come. They can be changed in the app and from the pause menu (lib/patchbay_keys.luau).
@@ -345,12 +343,12 @@ local function look_at_folk(ent, me)
 	if not (ok and riding == true) and not (ok2 and dead == true) then table.insert(folk.new, ent) end
 end
 
-local function area_people(x, y, z)
+local function area_people(x, y, z, most)
 	if folk.off then return nil end
 	if folk.i == nil and S.clock >= folk.at then start_folk(x, y, z) end
 	if folk.i == nil then return folk.works and folk.list or nil end
 	local me = player()
-	for _ = 1, 20 do
+	for _ = 1, most or 20 do
 		if folk.i >= folk.total then
 			folk.i, folk.at = nil, S.clock + 0.3
 			break
@@ -636,7 +634,7 @@ local ctl = { pad = false, now = {}, edge = {}, long = {}, mute = {}, fell = {},
 -- Every controller, whichever way it gets here (lib/patchbay_pads.luau).
 do
 	local ok, all = pcall(require, "patchbay_pads")
-	ctl.input = ok and all.version == 4 and all or {} -- never vise.input by itself: see there
+	ctl.input = ok and all.version == 5 and all or {} -- never vise.input by itself: see there
 	if ctl.input == all then all.start({ call = call, log = log, busy = function() return S.deck or S.scanning or S.puzzle ~= nil end })
 	else log("controllers: none, lib/patchbay_pads.luau is missing or another version. Copy the whole lib folder") end
 end
@@ -1660,9 +1658,8 @@ local function hold_suspect(squad)
 	end)
 end
 
--- The game's own arrest task only works on the player, so the arrest is played out in steps. The suspect
--- stops and is held in place, both officers close in with weapons drawn, the suspect goes down on their
--- knees, and the officers keep them there until you look away or leave.
+-- The game's own arrest task only works on the player, so the arrest is played out in steps: the suspect is
+-- held in place, both officers close in with weapons drawn, and the suspect goes down on their knees.
 local function lead_police(squad, team)
 	local target = squad.target
 	local d = distance(team[1], target)
@@ -1705,9 +1702,8 @@ local function lead_police(squad, team)
 	end
 end
 
--- Being given a weapon only puts it in someone's pockets. It also has to be drawn, and the game may drop
--- that request without a word. So: give a pistol, draw it, look whether it is in their hand, and ask more
--- firmly each time it is not. Returns true once they hold it, or when there is no point in trying on.
+-- Being given a weapon only puts it in someone's pockets, and the game may drop the request to draw it. So: look whether
+-- it is in their hand, and ask more firmly each time it is not. Returns true once they hold it, or trying on has no point.
 arm = function(squad, ped)
 	local a = squad.arms[ped]
 	if a == nil then
@@ -2346,7 +2342,10 @@ local function speed_of(ent)
 	return 0
 end
 
-local function siren(car, on) if exists(car.ent) then call("VEHICLE::SET_VEHICLE_SIREN", "h,b->", car.ent, on) end end
+local function siren(car, on) -- SET_VEHICLE_SIREN does nothing
+	if (on or car.siren) and exists(car.ent) then call("VEHICLE::_SET_VEHICLE_SPECIAL_LIGHTS", "h,b->", car.ent, on) end
+	car.siren = on
+end
 
 -- taken: the car has left your sight and goes from the game. Otherwise it stays behind as any other car.
 patrol.let_go = function(car, taken)
@@ -2622,6 +2621,7 @@ end
 
 STAGES.stop = function(squad, car, time, team)
 	if speed_of(car.ent) > 0.8 and time < 3 then return end
+	siren(car, false)
 	for _, ped in ipairs(team) do call("TASK::TASK_LEAVE_ANY_VEHICLE", "h,i32,i32->", ped, 0, 0) end
 	patrol.next(squad, "out")
 end
@@ -2855,7 +2855,6 @@ STAGES.board = function(squad, car, time, team)
 		squad.driver, squad.seats = team[1], { [team[1]] = -1 }
 		call("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", team[1], car.ent, -1)
 	end
-	siren(car, false)
 	engine(car.ent, true)
 	for door = 0, 3 do call("VEHICLE::SET_VEHICLE_DOOR_SHUT", "h,i32,b->", car.ent, door, false) end
 	if not squad.alone and not car.logged then
@@ -3066,6 +3065,7 @@ run_squads = function(dt)
 		end
 	end
 	run_leaving(false)
+	if near.calm ~= nil then near.calm(near.kit) end
 	-- People may still be on their way for a job that is over.
 	if #S.squads > 0 or cast.pending_count(cast) > 0 then cast.tick(cast, dt) end
 	for i = #S.squads, 1, -1 do
@@ -3636,6 +3636,14 @@ near.flee = function(ped)
 	local me = player()
 	return me ~= nil and call("TASK::TASK_FLEE_PED", "h,h,i32,u64->", ped, me, 0, "0x0000000000000000")
 end
+
+-- Who is around you or, without scanner and app, the Kite.
+near.folk = function(most)
+	local x, y, z = coords(player())
+	if not S.scanning and not S.deck and kite.state ~= nil then x, y = kite.x, kite.y end
+	return z ~= nil and area_people(x, y, z, most) or nil
+end
+near.kit = { S = S, call = call, exists = exists, coords = coords, folk = near.folk, free = near.free, deaf = ignore_world, redo = clear_then, lying = patrol.lying, log = log }
 
 -- They notice the world again. scared: and run.
 near.release = function(ped, scared)
@@ -4331,6 +4339,7 @@ if not can_name then
 	log("nobody has a name: " .. tostring(People))
 	People = { duties = function() return {} end, invent = function() return { name = "Unknown", work = "No record", quirk = "", bank = 200 } end }
 end
+near.calm = People.calm
 
 local function profile(ent)
 	local known = S.profiles[ent]
@@ -5819,7 +5828,7 @@ end)
 
 if can_see then
 	Cams.start({ S = S, call = call, exists = exists, coords = coords, player = player, measure = ctl.measure, extent = ctl.extent, project = project,
-		direction = direction, heading = heading_of, blocked = blocked, probe = probe, open = open_cam, sound = lock.sound, log = log, toast = toast, TETHER = TETHER,
+		direction = direction, heading = heading_of, blocked = blocked, probe = probe, open = open_cam, sound = lock.sound, log = log, toast = toast, TETHER = TETHER, ctl = ctl,
 		guard = wheel.guarded, save = save, write = write_save,
 		pay = pay, drop = kite.drop_part, crowd = function(thing, most) return wheel.crowd(thing, nil, most, 1.2, 2.0) end,
 		lock = function(title, level, kind, won, lost)
@@ -5870,11 +5879,7 @@ end
 do
 	local given = { S = S, KEY = KEY, ctl = ctl, kite = kite, call = call, blocked = blocked, exists = exists, coords = coords, player = player, eye = eye, direction = direction, area = area_people, who = profile,
 		project = project, rect = rect, strip = strip, wide = wide, log = log, toast = toast, sound = lock.sound, cool = cool, spend = spend,
-		people = function()
-			local x, y, z = coords(player())
-			if not S.scanning and not S.deck then x, y = kite.x, kite.y end -- else the scanner and the app say around whom
-			return z ~= nil and area_people(x, y, z) or nil
-		end,
+		people = near.folk,
 		drone = function() return kite.state, kite.x, kite.y, kite.z end }
 	kite.tags = { list = {}, run = function() end, draw = function() end, leave = function() end }
 	for name, version in pairs({ jammer = 2, tags = 1 }) do
@@ -6072,6 +6077,7 @@ vise.on_unload(function(reason)
 	close_deck()
 	Keys.leave()
 	for i = #S.squads, 1, -1 do dismiss(i) end
+	if near.calm ~= nil then near.calm(near.kit, true) end
 	wheel.clean()
 	if cast ~= nil then run_leaving(true) end
 	ctl.hush()
@@ -6102,4 +6108,4 @@ if save.screen_state == "?" then
 	write_save()
 end
 S.charge = CHARGE
-log("0.71.1 loaded; " .. (save.tap_scan and "tap " or "hold ") .. ctl.say("scan") .. " or press " .. ctl.scan_names() .. " to scan, open the app on the phone")
+log("0.71.2 loaded; " .. (save.tap_scan and "tap " or "hold ") .. ctl.say("scan") .. " or press " .. ctl.scan_names() .. " to scan, open the app on the phone")

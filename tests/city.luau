@@ -65,6 +65,8 @@ local function city(seed)
         ["TASK::TASK_FOLLOW_TO_OFFSET_OF_ENTITY"] = function(h, o) g.ents[h].x, g.ents[h].y = g.ents[o].x + 0.6, g.ents[o].y end,
         ["ENTITY::DELETE_ENTITY"] = function(b) g.ents[buffer.readstring(b, 0, 16)] = nil buffer.fill(b, 0, 0, 16) end,
         ["PATH::GET_APPROX_HEIGHT_FOR_POINT"] = function() return 0 end,
+        ["PED::GET_PED_CONFIG_FLAG"] = function(h) return g.ents[h].proud == true end,
+        ["PED::SET_PED_CONFIG_FLAG"] = function(h, _, on) g.ents[h].proud = on end,
         ["PED::SET_ENABLE_HANDCUFFS"] = function(h, on) g.ents[h].cuffed = on end,
         ["TASK::IS_PED_CUFFED"] = function(h) return g.ents[h].cuffed == true end,
         ["TASK::TASK_COMBAT_PED"] = function(_, h) g.ents[h].dead = true end,

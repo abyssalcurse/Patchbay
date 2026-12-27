@@ -81,4 +81,90 @@ People.duties = function()
 	return duty
 end
 
+-- People near armed police give themselves up in this game: down on their knees with their hands up, although nobody wants anything from them. While officers
+-- fetch somebody, those around are told not to, with the flag the game has for it (PCF_DisableSurrender in VISE's notes). Whoever goes down all the same gets up
+-- again and runs, and notices nothing more. Once the officers are off, everybody is as before.
+local NO_SURRENDER, NEAR, CLOSE = 801, 35, 20
+local folk, many, raised, turn, list = {}, 0, 0, 0, nil
+
+-- A few at a time as well, or all of them when the mod ends.
+local function as_before(kit, all)
+	local n = 0
+	for ped, w in pairs(folk) do
+		if n == 8 and not all then return end
+		n, folk[ped] = n + 1, nil
+		if kit.exists(ped) then
+			if w.set then kit.call("PED::SET_PED_CONFIG_FLAG", "h,i32,b->", ped, NO_SURRENDER, false) end
+			if w.deaf then kit.deaf(ped, false) end
+		end
+	end
+	kit.log("police and passers-by: " .. many .. " kept from giving themselves up, " .. raised .. " of them got up from their knees")
+	folk, many, raised, list = {}, 0, 0, nil
+end
+
+-- Down: by how high the head is above the ground, twice in a row, of someone who was seen to stand. Who sits there all along is left alone.
+local function look(kit, ped, w, from)
+	local _, up = kit.lying(ped)
+	if up == nil then return end
+	if up > 1.4 then
+		w.stood, w.low = true, 0
+	elseif w.stood and up > 0.5 and up < 1.3 then
+		w.low = w.low + 1
+		if w.low < 2 then return end
+		w.deaf, raised = true, raised + 1
+		kit.deaf(ped, true)
+		kit.redo(ped, function(p)
+			if kit.exists(from) then kit.call("TASK::TASK_FLEE_PED", "h,h,i32,u64->", p, from, 0, "0x0000000000000000") end
+		end)
+	end
+end
+
+-- Every tick, as long as officers are here for somebody. It ends when they drive off. over: the mod ends.
+-- A few at a time, so that no single moment has much to do: not while a road is looked for, and either who is there or what they do.
+People.calm = function(kit, over)
+	local S, spots = kit.S, {}
+	for _, squad in ipairs(S.squads) do
+		for _, map in pairs(squad.car ~= nil and { squad.car.map, squad.car.hunt } or {}) do
+			if not map.ready then return end
+		end
+		if squad.kind == "police" and (squad.car == nil or squad.car.stage ~= "leave") then
+			local x, y, z = kit.coords(squad.target)
+			if x ~= nil then table.insert(spots, { x = x, y = y, z = z, ent = squad.target }) end
+		end
+	end
+	if #spots == 0 then
+		if many > 0 then as_before(kit, over) end
+		return
+	end
+	if list == nil then
+		list = kit.folk(4) or {}
+		return
+	end
+	local here, left = list, 2
+	list = nil
+	for _ = 1, math.min(8, #here) do
+		if left == 0 then return end
+		turn = turn % #here + 1
+		local ped = here[turn]
+		local x, y, z = kit.coords(ped)
+		for _, spot in ipairs(spots) do
+			local far = x ~= nil and (x - spot.x) * (x - spot.x) + (y - spot.y) * (y - spot.y) + (z - spot.z) * (z - spot.z) or 1000000
+			local w = folk[ped]
+			if w == nil and far < NEAR * NEAR and ped ~= spot.ent and kit.free(ped) then
+				w = { low = 0, at = 0 }
+				folk[ped], many, left = w, many + 1, left - 1
+				local ok, set = kit.call("PED::GET_PED_CONFIG_FLAG", "h,i32->b", ped, NO_SURRENDER)
+				if ok and set ~= true then
+					w.set = true
+					kit.call("PED::SET_PED_CONFIG_FLAG", "h,i32,b->", ped, NO_SURRENDER, true)
+				end
+			end
+			if w ~= nil and not w.deaf and far < CLOSE * CLOSE and S.clock >= w.at and S.acting[ped] == nil then
+				w.at, left = S.clock + 0.7, left - 1
+				look(kit, ped, w, spot.ent)
+			end
+		end
+	end
+end
+
 return People
