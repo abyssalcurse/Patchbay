@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.73.4
+- **The Spider: a second drone, on six legs.** It walks up walls and along ceilings, over cars and up stairs, runs, and jumps one and a half metres high. A wall it jumps at it grabs hold of. **Doors it pushes open:** walk into one, and it swings open away from the Spider. Locked ones stay locked, and it climbs them like a wall. For doors you need VISE 1.1.0 or newer. The first door of a kind it does not know yet stops the picture for a moment, up to half a second, once. Hack from it as from the Kite, leave it hanging in a corner, and go back to it later. Launch it with `G`, by pressing the right stick in the scanner, or from the app.
+- **Its needle** knocks out whoever is right in front of it for 20 seconds, guards too: `X` or `R`. At somebody's feet it does not matter which way the Spider looks. Never you.
+- The optional models now have one for the Spider too: run `MAKE_DRONE.cmd` again. Without it the Spider is built from things of the game, like the Kite. `-Runner` takes the folder of any runner now.
+- If you have changed your keys or buttons, the Spider's make room for yours. All of them can be changed.
+- There are two more files in `scripts\lib`, `patchbay_crawler.luau` and `patchbay_spider.luau`: copy the whole folder if you update by hand.
+
+## 0.71.9
+- **Squad cars drive off properly.** They leave as a part of the traffic now, with the game's own driving, and get themselves free when they are stuck. Until now one could stay in the middle of the road for good. Cars of a drive-by get the same.
+- **Every officer uses their own door.** The second one walks around the car to the passenger's side. Before, both got in at the driver's.
+- **No more standing about after an arrest.** Once the cuffs are on, everybody sets off at once. A suspect who stays on their knees is helped up, one who does not follow is sent to the car, and the officers go to their own doors meanwhile.
+- **No more run, stop, run:** on the way to somebody and back to the car, officers and suspect go in one go, and stay together by how fast each of them goes.
+- **The squad car gets closer.** Whoever you call the police on stays where they are, with a look at their phone, instead of walking away from where the car is going. If the driver falls out on the way they are put back in; before, the car stopped there, however far off.
+- An officer who cannot get through to the suspect comes from another side.
+- **At the car everybody gets in at the same time.** The suspect takes the back door on the side they come from, the officer with them the front door next to it, and the other one goes around. Whoever is at the wheel then drives.
+- **Nobody else rides along.** A passer-by, or a friend of the suspect, who gets into the squad car is sent out again, and its doors are locked once everybody is in. You may sit in it: the officer takes the back seat then, and if you take the wheel, the car is yours.
+- There is one more file in `scripts\lib`, `patchbay_custody.luau`: copy the whole folder if you update by hand.
+- Only the scripts have changed. `patchbay-panel.asi` is still 2.15.
+
+## 0.71.4
+- **Gets along better with other mods.** While VISE's own menu or an app of phone-kit is open, Patchbay ignores all keys and buttons, so typing there no longer opens the scanner, the app or the Kite.
+- `U` no longer launches the Kite while you have your phone out. From the app it still does.
+- If you open the scanner or the app with buttons that a well-known mod also uses, or give a key to Patchbay that one has, it says so when you set it. `RB` + d-pad left opens VISE's menu and Kerosene too, for example.
+- The README has a list of popular mods and how they go together with Patchbay.
+- Only the scripts have changed. `patchbay-panel.asi` is still 2.15.
+
 ## 0.71.3
 - **The setup asks which runner:** with more than one on your PC, `Patchbay SETUP.cmd` lists them by name, Vodka or Tequila for example, with the Patchbay each one has, and you pick. Until now it went on with the one it knew, and never showed a runner that VISE had not run with yet.
 - When it is done, `R` takes you back to the list, for the next one. In the menu it is `4`.

@@ -7,7 +7,7 @@ const fs = require('fs'), path = require('path'), crypto = require('crypto'), { 
 const root = path.join(__dirname, '..'), at = (...p) => path.join(root, ...p), out = at('release');
 const version = fs.readFileSync(at('patchbay.luau'), 'utf8').match(/^-- PATCHBAY (\d+\.\d+\.\d+)/)[1];
 fs.mkdirSync(out, { recursive: true });
-const NOT = [/\.(glb|gltf|obj|fbx|blend|kite\.png)$/i, /viewer\.html$/, /patchbay_kite_\w+\.png$/, /tools[\\/](lock_drone|bake|gadgets|fit_model|game_files|make_drone|make_viewer|slim|unwrap|check_game_files)\./, /for_game|homemade/, /from_my_game/, /\.(zdr|ztyp|dgtex|rpf|log)$/i, /[\\/]build[\\/]test/, /__pycache__|\.pyc$/];
+const NOT = [/\.(glb|gltf|obj|fbx|blend|kite\.png)$/i, /viewer\.html$/, /patchbay_kite_\w+\.png$/, /tools[\\/](lock_drone|bake|gadgets|fit_model|game_files|make_drone|make_viewer|slim|unwrap|check_game_files|fit_spider|spider_viewer)\./, /[\\/]spider[\\/]/, /patchbay_spider_\w+\.(obj|png)$/i, /for_game|homemade/, /from_my_game/, /\.(zdr|ztyp|dgtex|rpf|log)$/i, /[\\/]build[\\/]test/, /__pycache__|\.pyc$/];
 const copy = (from, to, but = []) => { const s = fs.statSync(from); if ([...NOT, ...but].some(r => r.test(from))) return; if (s.isDirectory()) { for (const n of fs.readdirSync(from)) copy(path.join(from, n), path.join(to, n), but); return; } fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(from, to); };
 const fresh = dir => { fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true }); return (...p) => path.join(dir, ...p); };
 const files = dir => fs.readdirSync(dir, { withFileTypes: true }).filter(e => e.name !== '.git').flatMap(e => e.isDirectory() ? files(path.join(dir, e.name)) : [path.join(dir, e.name)]);

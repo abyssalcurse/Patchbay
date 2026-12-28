@@ -21,11 +21,13 @@ local LIST = {
 	{ "run", "Run a hack", "g", "b", "A" }, { "leave", "Close, let go", "g", "b", "B" }, { "next_target", "Next target", "g", "-", "D-pad right" },
 	{ "page_prev", "App: page back", "a", "b", "LB" }, { "page_next", "App: next page", "a", "b", "RB" },
 	{ "kite", "Kite: launch", "g", "b", "Y" }, { "jam", "Kite: jammer", "g", "b", "X" }, { "picture", "Kite: picture", "f", "-", "as jammer" },
+	{ "spider", "Spider: launch", "g", "b", "RS" }, { "jump", "Spider: jump", "f", "-", "as run" }, { "jab", "Spider: needle", "f", "-", "as jammer" }, { "fast", "Spider: faster", "f", "-", "right trigger" },
 	{ "fwd", "Fly, drive: ahead", "f", "-", "left stick" }, { "back", "Fly, drive: back", "f", "-", "left stick" }, { "left", "Fly, drive: left", "f", "-", "left stick" },
 	{ "right", "Fly, drive: right", "f", "-", "left stick" }, { "up", "Fly: higher", "f", "-", "right trigger" }, { "down", "Fly: lower", "f", "-", "left trigger" },
 	{ "look_up", "Look up", "g", "-", "right stick" }, { "look_down", "Look down", "g", "-", "right stick" }, { "look_left", "Look left", "g", "-", "right stick" },
 	{ "look_right", "Look right", "g", "-", "right stick" }, { "rotate", "Locks: turn", "l", "-", "as run" }, { "abort", "Locks: give up", "l", "-", "as close" },
 }
+local NEWER = { spider = true, jump = true, jab = true, fast = true } -- since 0.72.0
 -- Windows' numbers of the keys that can be used besides the letters and F1 to F24. Numbers, arrows, Escape and the main mouse buttons are not among them:
 -- they pick lines, move and close things.
 local CODES = { [0x20] = "SPACE", [0x09] = "TAB", [0x0D] = "ENTER", [0x08] = "BACKSPACE", [0x14] = "CAPSLOCK", [0xA0] = "LSHIFT", [0xA1] = "RSHIFT", [0xA2] = "LCTRL", [0xA3] = "RCTRL",
@@ -37,6 +39,12 @@ local SHOWN = { SPACE = "Space", TAB = "Tab", ENTER = "Enter", BACKSPACE = "Back
 	NUMPAD0 = "Num 0", NUMPAD1 = "Num 1", NUMPAD2 = "Num 2", NUMPAD3 = "Num 3", NUMPAD4 = "Num 4", NUMPAD5 = "Num 5", NUMPAD6 = "Num 6", NUMPAD7 = "Num 7", NUMPAD8 = "Num 8",
 	NUMPAD9 = "Num 9", MULTIPLY = "Num *", ADD = "Num +", SUBTRACT = "Num -", DECIMAL = "Num .", DIVIDE = "Num /", MMB = "Middle mouse", XBUTTON1 = "Mouse 4", XBUTTON2 = "Mouse 5" }
 local PAD = { DPAD_UP = "D-pad up", DPAD_DOWN = "D-pad down", DPAD_LEFT = "D-pad left", DPAD_RIGHT = "D-pad right" }
+
+-- What other mods open with, as they come, so that one press does not open two things. From their own instructions and source.
+local TAKEN = { ["RB+DPAD_LEFT"] = "VISE's menu and Kerosene", ["RB+DPAD_RIGHT"] = "ViceMenu and Modmee", ["LS+RS"] = "Homestead", ["LB+DPAD_DOWN"] = "Leonida Dispatch",
+	F4 = "VISE's menu", F5 = "Modmee", F6 = "Leonida Dispatch", H = "Homestead" }
+-- Where else one may be typing: VISE's own menu, counted by its pictures, and an app of phone-kit.
+local other = { now = 0, seen = 0, at = -9, app = false }
 
 local usual, map, both = {}, {}, {} -- the keys as they come, button -> button in its place, and the pairs that were set
 
@@ -72,11 +80,15 @@ local function called(button)
 end
 
 local function install()
-	ctl.hit = function(button) return ctl.edge[real(button)] == true end
-	ctl.down = function(button) return ctl.now[real(button)] == true end
+	-- Nothing is for Patchbay while Keys.away: neither what is typed nor what is pressed.
+	local key = ctl.key
+	ctl.key = function(name) return not Keys.away and key(name) end
+	ctl.hit = function(button) return not Keys.away and ctl.edge[real(button)] == true end
+	ctl.down = function(button) return not Keys.away and ctl.now[real(button)] == true end
 	-- Like hit, and again and again while the button is held.
 	ctl.again = function(button)
 		local b = real(button)
+		if Keys.away then return false end
 		if ctl.edge[b] then return true end
 		local t = ctl.long[b]
 		if t == nil or not ctl.pad or t < 0.4 then return false end
@@ -96,13 +108,17 @@ local function install()
 		if way[1] == "LS" and way[2] == "RS" then return ctl.now.LS and ctl.now.RS and (ctl.edge.LS or ctl.edge.RS) == true end
 		return ctl.now[way[1]] == true and ctl.edge[way[2]] == true
 	end
-	ctl.scan_pressed = function() return ctl.now.LB == true and ctl.edge.DPAD_LEFT == true or pressed(ctl.way()) end
+	ctl.scan_pressed = function() return not Keys.away and (ctl.now.LB == true and ctl.edge.DPAD_LEFT == true or pressed(ctl.way())) end
 	ctl.app_pressed = function()
+		if Keys.away then return false end
 		if both.deck ~= nil then return pressed(both.deck) end
 		return (ctl.now.LB or (ctl.now.RB and ctl.way()[1] == "RB")) and ctl.edge.DPAD_UP == true
 	end
 	-- Whether a button is held that waits for its second: the game must not act on that one then.
-	ctl.waiting = function() return ctl.now.LB or both.scan ~= nil and ctl.now[both.scan[1] or ""] or both.deck ~= nil and ctl.now[both.deck[1] or ""] or false end
+	ctl.waiting = function()
+		if Keys.away then return false end
+		return ctl.now.LB or both.scan ~= nil and ctl.now[both.scan[1] or ""] or both.deck ~= nil and ctl.now[both.deck[1] or ""] or false
+	end
 
 	ctl.scan_name = function(way) return (way[1] ~= nil and called(way[1]) .. " + " or "") .. called(way[2]) end
 	-- All the buttons that open it, for messages.
@@ -150,6 +166,17 @@ Keys.apply = function(text)
 			elseif kind == "c" and pad ~= button then
 				local way = pair_of(pad)
 				if known(way[2]) and (way[1] == nil or known(way[1])) then both[id] = way end
+			end
+		end
+	end
+	-- An action that is newer than what was saved makes room: if its key or its button has been given to another, it takes what that one had as it came.
+	for _, a in ipairs(LIST) do
+		if NEWER[a[1]] and given[a[1]] == nil and text ~= "" then
+			for _ = 1, 6 do
+				for _, b in ipairs(LIST) do
+					if given[b[1]] ~= nil and KEY[b[1]] == KEY[a[1]] and (a[3] == b[3] or a[3] == "g" or b[3] == "g") then KEY[a[1]] = usual[b[1]] end
+					if given[b[1]] ~= nil and a[4] == "b" and b[4] == "b" and real(b[5]) == real(a[5]) then map[a[5]] = b[5] end
+				end
 			end
 		end
 	end
@@ -407,17 +434,18 @@ end
 -- phone, it is the page above. The game shows 360 pieces at a time and every letter is one, so the words are short.
 local can_look, Parts = pcall(require, "ui_kit_parts")
 local can_measure, Look = pcall(require, "ui_kit_look")
-local SECTION = { scan = "Scanner and app", kite = "Kite", fwd = "Flying and driving", rotate = "Locks" } -- above which line a heading stands
+local SECTION = { scan = "Scanner and app", kite = "Kite", spider = "Spider", fwd = "Flying and driving", rotate = "Locks" } -- above which line a heading stands
 local SHORT = { scan = "Open Scanner", deck = "Open App", run = "Run Hack", leave = "Close", next_target = "Next Target", page_prev = "Page Back", page_next = "Next Page", kite = "Launch",
-	jam = "Jammer", picture = "Picture", fwd = "Forward", back = "Back", left = "Left", right = "Right", up = "Higher", down = "Lower", look_up = "Look Up", look_down = "Look Down",
+	jam = "Jammer", picture = "Picture", spider = "Launch", jump = "Jump", jab = "Needle", fast = "Faster", fwd = "Forward", back = "Back", left = "Left", right = "Right", up = "Higher", down = "Lower", look_up = "Look Up", look_down = "Look Down",
 	look_left = "Look Left", look_right = "Look Right", rotate = "Turn or Stop", abort = "Give Up" }
 local ABOUT = { scan = "Scans the cars and people you aim at.", deck = "While your phone is out.", run = "Runs the picked hack.", leave = "Closes, leaves a camera, lets a car go.",
 	next_target = "Aims at the next one. From the Kite it tags whoever is in the cross.", page_prev = "Turns the pages of the app.", page_next = "Turns the pages of the app.", kite = "Sends up your drone or packs it up.",
-	jam = "Nobody near the Kite can call the police.", picture = "The drone's picture, with or without its effect.", up = "For the Kite.", down = "For the Kite.",
+	jam = "Nobody near the Kite can call the police.", picture = "The drone's picture, with or without its effect.", spider = "Sends out your walking drone, or takes you back to it. It climbs walls and ceilings.",
+	jump = "The Spider jumps, off a wall or a ceiling too.", jab = "The Spider's needle knocks out whoever is right in front of it.", fast = "The Spider runs while you hold it.", up = "For the Kite.", down = "For the Kite.",
 	rotate = "Turns a wire, stops a row.", abort = "Leaves a lock. The hack fails." }
 
 local function about(a)
-	return ABOUT[a[1]] or string.sub(a[1], 1, 4) == "look" and "For the Kite and cameras." or "For the Kite and remote driving."
+	return ABOUT[a[1]] or string.sub(a[1], 1, 4) == "look" and "For the Kite, the Spider and cameras." or "For the Kite, the Spider and remote driving."
 end
 
 if can_look and can_measure then Keys.full = function(Draw)
@@ -520,6 +548,12 @@ end end
 
 -- Every tick: time goes on again once the page is gone, however that came.
 Keys.tend = function()
+	if other.now ~= other.seen then other.seen, other.at = other.now, S.clock end
+	if other.app then
+		local ok, open = pcall(function() return vise.gameui.phone.is_open() end)
+		other.app = not ok or open == true -- gone with the phone, also when it did not say so
+	end
+	Keys.away = S.clock - other.at < 0.3 or other.app
 	if Keys.told ~= nil and Keys.told ~= save.radio then Keys.show() end -- switched in the app
 	if not Keys.slow or Keys.page ~= nil then return end
 	Keys.slow = nil
@@ -600,6 +634,20 @@ Keys.leave = function()
 end
 
 -- given: S, KEY, ctl, save, call, write, log, sound, text, close (the app), and changed, which is called when something is another key now.
+-- Says so when what opens the scanner or the app also opens something of another mod. Returns the text.
+Keys.warn = function()
+	local said = nil
+	for _, way in ipairs({ ctl.way(), both.deck or {} }) do
+		local with = way[2] ~= nil and TAKEN[(way[1] ~= nil and way[1] .. "+" or "") .. way[2]] or nil
+		if with ~= nil then said = ctl.scan_name(way) .. " opens " .. with .. " too, if you have it" end
+	end
+	for _, a in ipairs(LIST) do
+		if a[3] == "g" and KEY[a[1]] ~= usual[a[1]] and TAKEN[KEY[a[1]]] ~= nil then said = ctl.say(a[1]) .. " opens " .. TAKEN[KEY[a[1]]] .. " too, if you have it" end
+	end
+	if said ~= nil then table.insert(S.toasts, { text = said, bad = true, left = 7 }) end
+	return said
+end
+
 Keys.start = function(given)
 	kit, S, KEY, ctl, save = given, given.S, given.KEY, given.ctl, given.save
 	for _, a in ipairs(LIST) do usual[a[1]] = KEY[a[1]] end
@@ -614,9 +662,16 @@ Keys.start = function(given)
 			Keys.apply(text)
 			keep()
 			kit.log("keys and buttons, changed in the pause menu:" .. others())
+			Keys.warn()
 		end)
 		vise.events.on("patchbay.volumes", hear)
+		-- phone-kit tells its helper program, and with it everybody.
+		vise.events.on("phone_kit.to_host", function(what)
+			if type(what) == "table" and (what.t == "open" or what.t == "close") then other.app = what.t == "open" end
+		end)
 	end)
+	-- Called with every picture as long as VISE's menu is open.
+	if type(vise.ui) == "table" and type(vise.ui.on_menu) == "function" then pcall(vise.ui.on_menu, function() other.now = other.now + 1 end) end
 end
 
 -- Once the saved settings are there.

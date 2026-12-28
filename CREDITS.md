@@ -1,6 +1,6 @@
 # Credits
 
-**Patchbay is made by @abyssalcurse.** The code was written with Claude Code (Anthropic's Claude Opus). The drone was
+**Patchbay is made by @abyssalcurse.** The code was written with Claude Code (Anthropic's Claude Opus). The drones were
 made by @abyssalcurse with Meshy. The radio calls were written and mixed for this mod, and spoken by the voices built into Windows. All other sounds are made from
 nothing but sums, by `tools/make_lock_sounds.js`.
 
@@ -17,6 +17,8 @@ It stands on the work of others. None of their code is in it, except where it sa
 - **Grand Theft Drone VI by LinuxStork** (GPL-3.0): which picture effect the game gives its drones.
 - **Kerosene by ACDevkit** (MIT): the names of police and guard models, by way of VISE's menu, and which markers show up on the map in which colour.
 - **VI-CopBlips by IkBrian** (MIT): how a dot on the map goes along with a person. **ViceHook**'s notes say what does not work for that.
+- **Sorry Officer and HelpMe by keiranross, Leonida Dispatch by Fritix8477** (GPL-3.0): that the game's own order for driving about works for police cars a mod has made.
+- **vcOS by lethaltoast**: that the game's own order for somebody who is knocked out works from a script.
 - **ViceMenu**: its catalogue of the names of the game's things.
 - **gta6-runtime-hashes by shyncf-source**: the names of what people act out, by way of VISE's menu.
 - **vi-natives by ragetools**: what the game's calls for shops are named and take.

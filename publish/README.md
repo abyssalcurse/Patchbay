@@ -5,6 +5,12 @@
 Point your phone at a car, a passer-by, a camera, an alarm panel, a safe or a cash machine, and take it over. Everything works on the keyboard and on a
 controller: Xbox, PS5 (DualSense) and PS4 (DualShock 4), by cable or Bluetooth.
 
+![The Spider climbs over a gate](images/spider_gate.webp)
+
+<table>
+<tr><td width="33%"><img src="images/spider_door.webp" alt="The Spider pushes the doors of a bank open"></td><td width="33%"><img src="images/spider_guard.webp" alt="The Spider knocks out a guard"></td><td width="33%"><img src="images/kite_gate.webp" alt="The Kite flies through an archway"></td></tr>
+</table>
+
 ![Siphoning somebody's bank account on the street](images/game_people.jpg)
 
 <table>
@@ -23,6 +29,7 @@ controller: Xbox, PS5 (DualSense) and PS4 (DualShock 4), by cable or Bluetooth.
 | **Shops** | Switch a shop's alarm and cameras off from the street, through the wall. Crack the code of its safe |
 | **Cash machines** | Make them spit out their cash, and grab it before passers-by do |
 | **The Kite** | Your own drone. Fly it, hack from the air, leave it hanging over a street. Tag guards from above, as you do on foot, and keep them in sight and on the map. Its cell jammer keeps everyone around it from calling the police |
+| **The Spider** | A second drone, on six legs. It walks up walls and along ceilings, jumps, pushes doors open, goes where the Kite does not fit, and hacks from there. Leave it hanging in a corner and come back to it later. Its needle knocks out whoever is right in front of it |
 | **The app** | An app on your in-game phone with a live radar. Set how far a hack reaches, send it out, and watch it spread through the street. It also loses the police and blacks out the skyline |
 
 ![The app on the phone: the radar, a hack spreading out, tools and settings](images/app.png)
@@ -77,7 +84,7 @@ does. It touches only files of Patchbay, needs no administrator, and goes online
        |-- patchbay.luau
        |-- patchbay_sounds                        (a folder with sounds)
        `-- lib
-           `-- patchbay_app.luau, patchbay_atms.luau, ...   (13 files that begin with patchbay_)
+           `-- patchbay_app.luau, patchbay_atms.luau, ...   (16 files that begin with patchbay_)
    ```
 6. **Start the game** and load your story.
 
@@ -124,7 +131,7 @@ To remove it, close the game and delete these, and only these:
 
 - `plugins\patchbay-panel.asi`
 - `scripts\patchbay.luau` and the folder `scripts\patchbay_sounds`
-- in `scripts\lib`, the 13 files that begin with `patchbay_`. Leave the others: they belong to VISE and other mods
+- in `scripts\lib`, the 16 files that begin with `patchbay_`. Leave the others: they belong to VISE and other mods
 - `Patchbay SETUP.cmd` and `patchbay_setup.ps1`, if they are there
 - your settings, if you like: `scripts\.data\patchbay.json`
 
@@ -138,6 +145,8 @@ To remove it, close the game and delete these, and only these:
 | The app | The Patchbay tile on the phone | The tile, or `B` with the phone out |
 | In the app | D-pad picks, `A` runs, `LB` / `RB` change the page. On the radar, up / down sets how far a hack reaches | Arrows, `Enter`, `O` / `P` |
 | Launch the Kite, or go back to it | `Y` in the scanner | `U` |
+| Launch the Spider, or go back to it | press the right stick in the scanner | `G` |
+| The Spider: walk, look, run, jump, needle | left stick, right stick, `RT`, `A`, `X` | `W` `A` `S` `D`, `I` `J` `K` `L`, `Left Shift`, `Space`, `R` |
 | Fly it | Sticks, `LT` / `RT` down and up | `WASD`, `IJKL`, `Y` / `N` |
 | Tag who is in its cross, or take the tag off | D-pad right | `T`, or arrow right |
 | Its jammer | `A`; `X` in the scanner while it hangs | `C` |
@@ -169,7 +178,25 @@ opens, switch off the police trace, and more.
 - Not everything has been tried in every place yet. If something does not work, see [If something does not work](#if-something-does-not-work).
 - Without the plugin (`plugins\patchbay-panel.asi`) the rest still works, but shops' alarms cannot be switched off, a controller's sticks do nothing in Patchbay, and there is no page in the pause menu.
 
-## A better looking Kite
+## Together with other mods
+
+Checked on 2026-12-27 by searching their source for keys, hooks and files that Patchbay uses too, or by their description where it says so. They were not played together. Something wrong? [Open an issue](https://github.com/abyssalcurse/Patchbay/issues).
+
+| Mod | Together with Patchbay |
+|---|---|
+| VISE's own menu, Kerosene | Fine. Both open with `RB` + d-pad left, so leave the scanner on `LB` + d-pad left |
+| ViceHook with ViceMenu, Modmee Character Editor | Fine. Both open with `RB` + d-pad right |
+| Homestead (description) | Fine. It opens with `H` or both sticks pressed, so do not set the scanner to `L3` + `R3` |
+| Vice Patch | Fine. If you also have other mods with a line of their own in the pause menu, use Vice Patch 1.2.0 or later: before that its lines get lost then |
+| NativeQuit, ExtendedShops, Leonida Outfitters | Fine. Their lines in the pause menu stand next to that of Patchbay |
+| Bank Heist Mod | Fine. Both watch the same alarm call, and only the first gets it. `vise.log` then says `the alarm call is not where it should be`. Patchbay still switches off alarms in its other way |
+| phone-kit | Fine since 0.71.4: what you type in its apps is not for Patchbay |
+| Leonida Dispatch | On duty `LB` + d-pad left also refuses a call or ends a mission. Open the scanner with `Z` then |
+| VICEHUSTLING (description) | `LB` + `A` is a deal there. Close the scanner first, or the `A` also runs a hack |
+| HelpMe, SorryOfficer, lightbar | Nothing in common |
+| GTA VI Spotify Radio, Real Brands, Glove Compartment, Fight Club VI, Mandy Love, Open All Interiors, Real Vehicles Pack (description) | Nothing in common found |
+
+## Better looking drones
 
 By default the drone is put together from things of the game, the way a hacker would. There is a far more detailed model as an extra download,
 `Patchbay-Kite-model`. The game needs it in its own format, which can only be made on your PC with two small files from your own copy of the game. A script does the

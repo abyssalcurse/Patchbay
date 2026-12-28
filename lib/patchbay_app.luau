@@ -46,10 +46,12 @@ local ART = {
 		.. "......#####....." .. ".......##......." .. ".#.....##......." .. ".#....##........" .. ".######........." .. ".#####.........." .. ".#.............." .. "................",
 	kite = "................" .. ".####......####." .. "#....#....#....#" .. "#....#....#....#" .. "#....##..##....#" .. ".####.####.####." .. ".....######....." .. "......####......"
 		.. "......####......" .. ".....######....." .. ".####.####.####." .. "#....##..##....#" .. "#....#....#....#" .. "#....#....#....#" .. ".####......####." .. "................",
+	spider = "................" .. ".#....#..#....#." .. "#.#...#..#...#.#" .. "#..#..#..#..#..#" .. "#...#.####.#...#" .. ".....######....." .. ".##.########.##." .. "#..##########..#"
+		.. "#...########...#" .. "..##.######.##.." .. ".#....####....#." .. "#...#..##..#...#" .. "...#..#..#..#..." .. "..#..........#.." .. ".#............#." .. "................",
 	jammer = "................" .. "..#..........#.." .. ".#..#......#..#." .. "#..#..####..#..#" .. "#..#..####..#..#" .. "#..#..####..#..#" .. ".#..#..##..#..#." .. "..#....##....#.."
 		.. ".......##......." .. ".......##......." .. "......####......" .. "......#..#......" .. ".....##..##....." .. ".....#....#....." .. "....##....##...." .. "................",
 }
-local ORDER = { "near", "tools", "gear", "stall", "gas", "alarm", "unlock", "siphon", "distract", "police", "dark", "power", "camera", "kite", "jammer" }
+local ORDER = { "near", "tools", "gear", "stall", "gas", "alarm", "unlock", "siphon", "distract", "police", "dark", "power", "camera", "kite", "spider", "jammer" }
 local CROSSED = { stall = true, dark = true } -- with a line through it
 
 App.lit = function(name, column, line)
@@ -181,13 +183,14 @@ local function tools(rows)
 		table.insert(rows, { name = h.name, icon = "camera", cost = h.cost, wait = idle, share = cool.share(h), none = idle > 0 or first == nil, verb = "LOOK THROUGH",
 			state = many > 0 and many .. " SEEN" or first ~= nil and "DASHCAM" or "NONE",
 			note = idle > 0 and "Ready in " .. idle .. " s" or many > 0 and near.count(many, "camera", "cameras") .. " around you. From one you can jump to the next"
-				or first ~= nil and "none seen yet: aim the scanner at one. Starts in the nearest car" or "No camera or car within " .. tostring(kit.RADIUS) .. " m",
+				or first ~= nil and "none seen yet: scan for one. Starts in the nearest car" or "No camera or car within " .. tostring(kit.RADIUS) .. " m",
 			act = function() kit.look(h, first) end })
 	end
 	local wait, hangs = max(0, math.ceil(kite.ready_at - S.clock)), kite.state == "hover"
 	table.insert(rows, { name = "Kite", icon = "kite", none = wait > 0, wait = wait, verb = hangs and "GO BACK TO IT" or "LAUNCH",
-		state = wait > 0 and wait .. " S" or hangs and floor(kite.off()) .. " M OFF" or "READY",
+		state = wait > 0 and wait .. " S" or hangs and floor(kite.off()) .. " M OFF" or nil, -- "ready" goes without saying: the phone shows so many letters and no more
 		note = wait > 0 and "Ready in " .. wait .. " s" or "a drone: fly it, leave it hanging, hack from the air", act = kit.launch })
+	if kite.spider ~= nil and kite.spider.row ~= nil then table.insert(rows, kite.spider.row(kit.launch_spider)) end
 	if kite.jammer ~= nil then
 		local row = kite.jammer.row(cool.left(kite.jammer.hack))
 		row.title, row.icon, row.on, row.share = "Cell jammer", "jammer", kite.jammer.on == true, cool.share(kite.jammer.hack)
@@ -226,6 +229,7 @@ local function settings(rows)
 			kit.write_save()
 			local now = ctl.pad and ctl.scan_names() or (save.tap_scan and "tap " or "hold ") .. ctl.say("scan")
 			kit.toast("Scanner: " .. now)
+			if ctl.pad and kit.Keys.warn ~= nil then kit.Keys.warn() end
 			ctl.note("the scanner is now opened with " .. now)
 		end })
 	end
@@ -485,19 +489,22 @@ local function switch(x, y, row, ink, hole)
 end
 
 local function tiles(x, y, d)
+	-- Four rows of them are lower, or the last one is where the words about the picked one go.
+	local low = #d.rows > 6
+	local high, top, digit = low and 59 or 76, low and 7 or 14, low and 23 or 34
 	for i, row in ipairs(d.rows) do
-		local tx, ty, on, k = x + 14 + (i - 1) % 2 * 155, y + 98 + floor((i - 1) / 2) * 84, i == d.row, pop(i)
+		local tx, ty, on, k = x + 14 + (i - 1) % 2 * 155, y + 98 + floor((i - 1) / 2) * (high + 8), i == d.row, pop(i)
 		local ink, lit = on and C.back or C.text, row.none and 0.5 or 1
-		kit.rect(tx, ty, 147, 76, C.hot, on and 0.92 * k or 0.1 * k)
-		if not on then kit.rect(tx, ty, 3, 76, C.hot, 0.7 * k) end
-		icon(row.icon, tx + 26, ty + 26, 34, on and C.back or C.hot, k * lit)
-		if row.on ~= nil then switch(tx + 120, ty + 20, row, on and C.back or C.hot, on and C.hot or C.back)
-		elseif row.state ~= nil then right(tx + 139, ty + 14, row.state, row.alert and not on and C.bad or ink, k * lit, 13) end
-		if not kit.ctl.pad and not mem.lean then right(tx + 139, ty + 34, tostring(i), ink, 0.5 * k, 12) end
-		kit.text(tx + 9, ty + 53, row.title or row.name, ink, k * lit, 15)
+		kit.rect(tx, ty, 147, high, C.hot, on and 0.92 * k or 0.1 * k)
+		if not on then kit.rect(tx, ty, 3, high, C.hot, 0.7 * k) end
+		icon(row.icon, tx + 26, ty + high * 0.34, high * 0.45, on and C.back or C.hot, k * lit)
+		if row.on ~= nil then switch(tx + 120, ty + (low and 12 or 20), row, on and C.back or C.hot, on and C.hot or C.back)
+		elseif row.state ~= nil then right(tx + 139, ty + top, row.state, row.alert and not on and C.bad or ink, k * lit, 13) end
+		if not kit.ctl.pad and not mem.lean then right(tx + 139, ty + digit, tostring(i), ink, 0.5 * k, 12) end
+		kit.text(tx + 9, ty + high - 23, row.title or row.name, ink, k * lit, 15)
 		if row.live ~= nil then
-			kit.rect(tx + 9, ty + 69, 129, 3, ink, 0.2 * k)
-			kit.rect(tx + 9, ty + 69, 129 * clamp(row.live, 0, 1), 3, on and C.back or C.hot, k)
+			kit.rect(tx + 9, ty + high - 7, 129, 3, ink, 0.2 * k)
+			kit.rect(tx + 9, ty + high - 7, 129 * clamp(row.live, 0, 1), 3, on and C.back or C.hot, k)
 		end
 	end
 end
@@ -566,11 +573,12 @@ local function tabs(x, y, d)
 	middle(x + App.W - 15, y + 530, pad and kit.ctl.name("RB") or kit.KEY.page_next, C.text, 0.7, 14)
 end
 
--- lean: there is little room, so what can be done without is left out.
+-- lean: there is little room, so what can be done without is left out. The same with a drone's or a camera's picture behind it, which has words of its own.
 App.draw = function(v, x, y, lean)
 	local d, now = v.deck, S.clock
 	if kit.Keys.page ~= nil then return kit.Keys.draw(kit, x, y) end
-	C, mem.lean = kit.C, lean == true
+	lean = lean == true or v.mode ~= nil
+	C, mem.lean = kit.C, lean
 	mem.dt, mem.last = clamp(now - (mem.last or now), 0, 0.1), now
 	if mem.opened ~= S.deck_at then
 		mem.opened, mem.page, mem.blips, mem.charge, mem.reach, mem.knobs = S.deck_at, nil, {}, v.charge, nil, {}

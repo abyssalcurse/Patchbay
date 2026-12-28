@@ -59,6 +59,7 @@ local function city(seed)
             g.ents[h].inside, g.ents[h].x, g.ents[h].y = nil, at.x, at.y
         end,
         ["PED::IS_PED_IN_ANY_VEHICLE"] = function(h) return g.ents[h].inside ~= nil or g.ents[h].car ~= nil end,
+        ["TASK::TASK_VEHICLE_DRIVE_WANDER"] = function(_, car) g.ents[car].x += 40 end,
         ["TASK::TASK_VEHICLE_DRIVE_STRAIGHT_TO_POINT"] = function(_, car, x, y) g.ents[car].x, g.ents[car].y = x, y end,
         ["PED::DELETE_PED"] = function(b) g.ents[buffer.readstring(b, 0, 16)] = nil end,
         ["ENTITY::_DELETE_ENTITY_DEFERRED"] = function(h) g.ents[h] = nil end,
@@ -103,6 +104,19 @@ local function city(seed)
         ["GRAPHICS::GET_ACTUAL_SCREEN_RESOLUTION"] = function(a, b) buffer.writei32(a, 0, 1920) buffer.writei32(b, 0, 1080) end,
         ["SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE"] = function(x1, y1, z1, x2, y2, z2)
             g.struck = nil
+            g.side = nil
+            if g.room then
+                local best = 1
+                for _, w in { { 3, 0, 1 }, { 2, 6, -1 }, { 3, 3, -1 } } do
+                    local a, b = ({ x1, y1, z1 })[w[1]], ({ x2, y2, z2 })[w[1]]
+                    local t = (w[2] - a) / (b - a)
+                    if (b - a) * w[3] < 0 and t >= 0 and t < best then
+                        best = t
+                        g.side = { x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, z1 + (z2 - z1) * t, 0, 0, 0 }
+                        g.side[w[1] + 3] = w[3]
+                    end
+                end
+            end
             local len = math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2 + (z2 - z1) ^ 2)
             local ux, uy, uz = (x2 - x1) / len, (y2 - y1) / len, (z2 - z1) / len
             for h, e in g.ents do
@@ -125,11 +139,15 @@ local function city(seed)
         ["ENTITY::CREATE_MODEL_HIDE"] = function(x, y, z, r, model)
             for h, e in g.ents do if e.model == model and math.abs(e.x - x) + math.abs(e.y - y) + math.abs(e.z - z) < r then g.ents[h] = nil end end
         end,
-        ["SHAPETEST::GET_SHAPE_TEST_RESULT"] = function(_, hit, at, _, who)
+        ["SHAPETEST::GET_SHAPE_TEST_RESULT"] = function(_, hit, at, normal, who)
             buffer.writei32(hit, 0, if g.struck then 1 else 0)
             if g.struck then
                 buffer.writestring(who, 0, g.struck[1])
                 for i = 1, 3 do buffer.writef32(at, (i - 1) * 4, g.struck[i + 1]) end
+            end
+            if g.room and not g.struck and g.side then
+                buffer.writei32(hit, 0, 1)
+                for i = 1, 3 do buffer.writef32(at, (i - 1) * 4, g.side[i]) buffer.writef32(normal, (i - 1) * 4, g.side[i + 3]) end
             end
             return 2
         end,
@@ -255,6 +273,9 @@ local function city(seed)
         if name == "patchbay_pads" then return load_pads(vise) end
         if name == "patchbay_jammer" then return load_jammer(vise, req) end
         if name == "patchbay_tags" then return load_tags(vise) end
+        if name == "patchbay_custody" then return load_custody() end
+        if name == "patchbay_crawler" then return load_crawler(vise, req) end
+        if name == "patchbay_spider" then return load_spider() end
         assert(name == "ui_kit_draw", "unknown module " .. name)
         draw = draw or load_draw(vise, req)
         return draw
@@ -457,7 +478,7 @@ test("the page for keys and buttons in the look of the game: over the whole scre
         local function press(key, button) if by == "keys" then g.press(key) else g.pad = { [button] = true } g.tick() g.pad = {} g.tick() end end
         if by == "pad" then press("RIGHT", "DPAD_RIGHT") press("LEFT", "LB") assert(g.keys.page.column == 1, "LB does not change the side") press("RIGHT", "RB") assert(g.keys.page.column == 2, "RB does not") end
         local most, whole = 0, 0
-        for k = 1, 24 do
+        for k = 1, 28 do
             press("DOWN", "DPAD_DOWN") most = math.max(most, #g.sprites)
             for _, p in g.sprites do if p[5] > 0.99 and p[6] > 0.99 then whole += 1 end assert(p[3] + p[5] / 2 > -0.02 and p[3] - p[5] / 2 < 1.02 and p[4] + p[6] / 2 > -0.02 and p[4] - p[6] / 2 < 1.02, "a piece is off the screen") end
         end
@@ -508,6 +529,16 @@ test("unload puts the game back", function()
     assert(g.calls_to("DISABLE_LODLIGHTS", 1, false) == 1 and g.calls_to("FREEZE_ENTITY_POSITION", 2, false) == 1, "something left on")
 end)
 local slowest, total, ticks, peak = 0, 0, 0, 0
+test("the Spider walks up a wall and along the ceiling on the real engine", function()
+    local g = city(1) g.room = true g.ents[g.me].z = 1 g.tick(5)
+    g.press("G") assert(g.S.mode == "spider", "mode: " .. tostring(g.S.mode) .. " " .. g.last(3)) g.tick(40)
+    g.down.W = true g.down.LSHIFT = true
+    local wall, top = false, false
+    for _ = 1, 900 do g.tick() if g.S.cz > 1 and g.S.cy > 5 then wall = true end if g.S.cz > 2 and g.S.cy < 4.5 then top = true break end end
+    assert(wall and top, "wall " .. tostring(wall) .. ", ceiling " .. tostring(top) .. ": " .. g.S.cx .. " " .. g.S.cy .. " " .. g.S.cz) assert(g.errors() == nil, g.errors())
+    g.down = {} g.press("BACKSPACE") g.tick(100) assert(g.S.mode == nil, "still driving") g.unload_cb("reload") assert(g.errors() == nil, g.errors())
+end)
+
 for s = 1, 6 do test("random play, city " .. s, function()
     local K2 = { "A", "B", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT" }
     local K = string.split("Z T B U O P W A S D Y N I J K L BACKSPACE 1 2 3 4 5 6 7 8 9", " ")

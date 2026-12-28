@@ -1,4 +1,4 @@
--- PATCHBAY 0.71.3 - a city-hacking mod for VISE Luau (single-player only).
+-- PATCHBAY 0.73.4 - a city-hacking mod for VISE Luau (single-player only).
 -- By @abyssalcurse, MIT license. Original code, names and interface. Contains no game files.
 --
 -- Phone       open the Patchbay app (lib/patchbay_app.luau): arrows or d-pad to move, Enter or A to run, Backspace or B to close
@@ -7,6 +7,7 @@
 -- B           open / close the app while the phone is out (O / P change page, 1-9 pick)
 -- U           launch / recall the Kite (a small flying camera you can hack from)
 -- C           the Kite's cell jammer (lib/patchbay_jammer.luau)
+-- G           launch / recall the Spider, which walks and climbs (lib/patchbay_crawler.luau)
 -- Backspace   leave a camera, remote drive or lock
 --
 -- Written in the part of Luau that plain Lua also accepts, so tests/run.js can run it. Everything runs inside on_tick.
@@ -16,6 +17,7 @@
 -- As they come. They can be changed in the app and from the pause menu (lib/patchbay_keys.luau).
 local KEY = {
 	scan = "Z", next_target = "T", deck = "B", kite = "U", jam = "C", leave = "BACKSPACE",
+	spider = "G", jump = "SPACE", fast = "LSHIFT", jab = "R",
 	page_prev = "O", page_next = "P",
 	fwd = "W", back = "S", left = "A", right = "D", up = "Y", down = "N",
 	look_up = "I", look_down = "K", look_left = "J", look_right = "L",
@@ -41,7 +43,7 @@ end
 local save = {
 	credits = 0,
 	experimental = false, trace_on = true, markers = true, cars = true, text_mode = false,
-	panel = false, radio = true, vol_radio = 100, vol_hacks = 100, vol_app = 100, cuffs = true, cuff_state = "", roam_state = "", alarm_state = "", code_state = "", disarm_state = "", safe_state = "", atm_state = "", close_state = "", panels = {}, drone_model = "", drone_asked = 0,
+	panel = false, radio = true, vol_radio = 100, vol_hacks = 100, vol_app = 100, cuffs = true, cuff_state = "", roam_state = "", alarm_state = "", code_state = "", doors = "", disarm_state = "", safe_state = "", atm_state = "", close_state = "", panels = {}, drone_model = "", drone_asked = 0,
 	pad_scan = 1, tap_scan = false, drone_look = true, phone_screen = true, screen_state = "", binds = "",
 }
 
@@ -73,7 +75,7 @@ local S = {
 	charge = CHARGE, trace = 0, clock = 0,
 	scanning = false, targets = {}, picked = nil, scan_timer = 0,
 	deck = false, page = 1, row = 1, from_phone = false, puzzle = nil,
-	mode = nil, -- nil, "kite", "drive", "watch" or "cctv"
+	mode = nil, -- nil, "kite", "spider", "drive", "watch" or "cctv"
 	cam = nil, cx = 0, cy = 0, cz = 0, pitch = 0, yaw = 0, speed = 0, ride = nil,
 	frozen = nil, jammed = nil, dark = nil, -- dark: when the lights come back
 	cool = {}, -- when each hack can be used again
@@ -120,9 +122,10 @@ local function call(name, sig, ...)
 end
 
 local function player()
+	if S.me ~= nil then return S.me end -- asked once in a tick
 	local ok, ped = call("PLAYER::PLAYER_PED_ID", "->h")
-	if ok and vise.native.handle_valid(ped) then return ped end
-	return nil
+	S.me = ok and vise.native.handle_valid(ped) and ped or nil
+	return S.me
 end
 
 -- Something the mod has deleted must never be asked about again, not even whether it exists: the game would
@@ -275,18 +278,17 @@ local function area_cars(x, y, z)
 	return cars
 end
 
--- The vehicles in a box anywhere, once. Only for places the box around you does not reach.
-local function vehicles_in(x, y, z, side)
-	if area.off or area.set == nil then return {} end
+-- What is in a box anywhere, once: 1 people and animals, 2 vehicles.
+near.things = function(set, swapped, what, x, y, z, side)
 	local ok, box = call("VOLUME::_CREATE_VOLUME_BY_HASH", "u32,v3,v3,v3->i32", vise.joaat("volbox"), x, y, z, 0, 0, 0, side, side, 30)
 	if not ok or type(box) ~= "number" or box == 0 then return {} end
-	call("ITEMSETS::_CLEAR_ITEMSET", "i32->", area.set)
-	local ok2, count = call(FILL_FROM_BOX, "i32,i32,i32->i32", box, area.set, 2)
+	call("ITEMSETS::_CLEAR_ITEMSET", "i32->", set)
+	local ok2, count = call(FILL_FROM_BOX, "i32,i32,i32->i32", box, set, what)
 	local cars = {}
 	if ok2 and type(count) == "number" then
 		for i = 0, math.min(count, 100) - 1 do
-			local a, b = i, area.set
-			if area.swapped then a, b = b, a end
+			local a, b = i, set
+			if swapped then a, b = b, a end
 			local ok3, item = call("ITEMSETS::GET_INDEXED_ITEM_IN_ITEMSET", "i32,i32->i32", a, b)
 			if ok3 and type(item) == "number" and item ~= 0 and item ~= -1 then
 				local ok4, ent = call(ITEM_TO_ENTITY, "i32->h", item)
@@ -296,6 +298,12 @@ local function vehicles_in(x, y, z, side)
 	end
 	call("VOLUME::DELETE_VOLUME", "i32->", box)
 	return cars
+end
+
+-- The vehicles in one. Only for places the box around you does not reach.
+local function vehicles_in(x, y, z, side)
+	if area.off or area.set == nil then return {} end
+	return near.things(area.set, area.swapped, 2, x, y, z, side)
 end
 
 -- Every person on foot around you, from the same kind of list as the vehicles. It is gone through in small
@@ -325,6 +333,22 @@ local function start_folk(x, y, z)
 	if not ok2 or type(count) ~= "number" then count = 0 end
 	folk.i, folk.total, folk.got, folk.new, folk.met = 0, math.min(count, 150), 0, {}, false
 	if folk.count > 500 then folk.known, folk.count = {}, 0 end
+end
+
+-- Who is at a place right now. The list above is only kept up to date while the scanner or the app is open.
+near.here = function(x, y, z, side)
+	if near.set == nil then
+		local ok, set = call("ITEMSETS::CREATE_ITEMSET", "b->i32", true)
+		near.set = ok and type(set) == "number" and set ~= 0 and set or false
+	end
+	local list, first = {}, closest_person(x, y, z, side / 2)
+	for _, ent in ipairs(near.set and near.things(near.set, folk.swapped, 1, x, y, z, side) or {}) do
+		if ent == first then first = nil end
+		local ok, thing = call("ENTITY::IS_ENTITY_AN_OBJECT", "h->b", ent)
+		if ok and thing ~= true and human(ent) then table.insert(list, ent) end
+	end
+	if first ~= nil then table.insert(list, first) end
+	return list
 end
 
 local function look_at_folk(ent, me)
@@ -434,14 +458,15 @@ local function eye()
 	return nil
 end
 
--- What a ray from one point to another hits first: whether anything, its handle, and where.
+-- What a ray from one point to another hits first: whether anything, its handle, where, and which way that faces.
 local function probe(x1, y1, z1, x2, y2, z2, how)
 	local ok, ray = call("SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE", "v3,v3,i32,h,i32->i32", x1, y1, z1, x2, y2, z2, -1, player(), how or 4)
 	if not ok or type(ray) ~= "number" or ray == 0 then return false end
 	local hit, at, normal, ent = buffer.create(16), buffer.create(32), buffer.create(32), buffer.create(16)
 	local ok2, state = call("SHAPETEST::GET_SHAPE_TEST_RESULT", "i32,buf,buf,buf,buf,b->i32", ray, hit, at, normal, ent, false)
 	if not ok2 or state ~= 2 or buffer.readi32(hit, 0) == 0 then return false end
-	return true, buffer.readstring(ent, 0, 16), buffer.readf32(at, 0), buffer.readf32(at, 4), buffer.readf32(at, 8)
+	return true, buffer.readstring(ent, 0, 16), buffer.readf32(at, 0), buffer.readf32(at, 4), buffer.readf32(at, 8),
+		buffer.readf32(normal, 0), buffer.readf32(normal, 4), buffer.readf32(normal, 8)
 end
 
 -- Whether something solid is between two points.
@@ -577,6 +602,7 @@ end
 
 local function close_cam()
 	if S.mode == "kite" then kite.let_go() end
+	if S.mode == "spider" then kite.spider.let_go() end
 	if S.mode == "drive" and S.ride ~= nil and wheel.jobs[S.ride] ~= nil then wheel.finish(S.ride, wheel.jobs[S.ride]) end
 	if S.cam ~= nil then
 		call("CAMERA::RENDER_SCRIPT_CAMS", "b,b,i32,b,b,i32->", false, true, 250, true, false, 0)
@@ -640,8 +666,7 @@ do
 end
 ctl.BUTTONS = { "A", "B", "X", "Y", "LB", "RB", "LS", "RS", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT" }
 ctl.PS = { A = "Cross", B = "Circle", X = "Square", Y = "Triangle", LB = "L1", RB = "R1", LS = "L3", RS = "R3", LT = "L2", RT = "R2" }
--- How the scanner is opened: what is held, what is pressed. The first always works, whichever is set: one press on that line of
--- the app used to leave the player with dead buttons.
+-- How the scanner is opened: what is held, what is pressed. The first always works, whichever is set.
 ctl.WAYS = { { "LB", "DPAD_LEFT" }, { "RB", "DPAD_LEFT" }, { "LS", "RS" }, { nil, "DPAD_LEFT" } }
 
 -- The game's own actions on the buttons the mod uses, as VISE's menu kit lists them, and those that would get in the
@@ -771,6 +796,7 @@ end
 
 local function run_camera(dt)
 	if S.mode == nil then return end
+	if S.mode == "spider" then return kite.spider.steer(dt) end
 	if S.mode == "kite" and kite.state == "broken" then return kite.last_picture(dt) end
 	if S.mode == "kite" and ctl.hit("Y") and not ctl.scan and not S.deck then
 		ctl.after = 0.3
@@ -1313,6 +1339,7 @@ local function ignore_world(ped, on)
 end
 
 local patrol = {} -- the squad car, further down
+patrol.send_off = function(_, ped) wander(ped) end
 
 local function walkable(x, y, z, radius)
 	local ok, nx, ny, nz = call("PATH::_FIND_CLOSEST_NAVMESH_POINT", "v3,f32,i32->v3", x, y, z, radius, 3)
@@ -1461,10 +1488,10 @@ send_squad = function(kind, target)
 		return false
 	end
 	if coords(target) == nil then return false end
-	if kind == "driveby" and (area.off or area.set == nil) then kind = "crew" end
+	if kind == "driveby" and (area.off or area.set == nil or not patrol.rides) then kind = "crew" end
 	local plan = SQUADS[kind]
 	local squad = { kind = kind, target = target, members = {}, arms = {}, down = {}, waiting = plan.size, age = 0, think = 0, tries = 0, order = 0 }
-	local by_car = not area.off and area.set ~= nil
+	local by_car = patrol.rides and not area.off and area.set ~= nil
 	if kind == "crew" and by_car and not come_on_foot(squad, true) then
 		log("no good place to come from on foot: they drive")
 		kind = "driveby"
@@ -1479,6 +1506,7 @@ send_squad = function(kind, target)
 	end
 	table.insert(S.squads, squad)
 	patrol.claim(squad)
+	if kind == "police" then patrol.busy(squad) end
 	toast(plan.coming)
 	if kind == "police" then radio("police") end
 	return true
@@ -1500,7 +1528,7 @@ dismiss = function(index, taken)
 			local running = f ~= nil and f.off and f.haven == nil
 			if exists(ped) and not running then
 				if squad.kind == "police" then ignore_world(ped, false) end -- hitmen stay as calm as they were
-				wander(ped)
+				patrol.send_off(squad, ped)
 			end
 			cast.release(cast, ped)
 		end
@@ -1514,9 +1542,13 @@ dismiss = function(index, taken)
 			if squad.held and not is_out(squad.target) then
 				ignore_world(squad.target, false)
 				freeze(squad.target, false)
-				if squad.cuffed ~= nil then patrol.uncuff(squad) end
-				clear_then(squad.target, wander)
+				-- Driven away: they stay in the car.
+				if not (patrol.in_car(squad.target) and squad.driver ~= nil and exists(squad.driver) and patrol.in_car(squad.driver)) then
+					if squad.cuffed ~= nil then patrol.uncuff(squad) end
+					clear_then(squad.target, wander)
+				end
 			end
+			if squad.reads and not squad.held and not is_out(squad.target) then clear_then(squad.target, wander) end
 			patrol.give_back(squad)
 		end
 	end
@@ -1607,8 +1639,8 @@ local function cuff_step(squad, officer)
 		squad.cuff_done = squad.age
 		return false
 	end
-	if squad.fallen or squad.age < squad.won_at + 2 then return squad.age >= squad.won_at + 2 end
-	if distance(officer, squad.target) > 1.7 and squad.age < squad.won_at + 8 then
+	if squad.fallen or squad.age < squad.won_at + 1.5 then return squad.age >= squad.won_at + 1.5 end
+	if distance(officer, squad.target) > 1.7 and squad.age < squad.won_at + 5 then
 		if squad.age >= (squad.cuff_order or 0) then
 			squad.cuff_order = squad.age + 2.5
 			go_to(officer, squad.target, 0.9, 1.0)
@@ -1648,10 +1680,31 @@ patrol.give_back = function(squad)
 	call("ENTITY::SET_ENTITY_AS_NO_LONGER_NEEDED", "buf->", b)
 end
 
+-- Whoever the police come for gets a message, and looks at their phone until they are there: somebody who walks on is a long way from the road the car was
+-- sent to by the time it comes.
+patrol.busy = function(squad)
+	local ped = squad.target
+	if S.acting[ped] ~= nil or patrol.in_car(ped) or patrol.state_of(ped) ~= "fit" then return end
+	local ok, speed = call("ENTITY::GET_ENTITY_SPEED", "h->f32", ped)
+	if not ok or speed < 0.3 or speed > 3 then return end -- standing or sitting there anyway, or on the run
+	squad.reads = true
+	call("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->", ped, vise.joaat("stand_cellphone"), 60000, true, 0, 0, false)
+end
+
+-- Whoever is out with others is parted from them, or they may follow into the squad car. Kerosene does both of these with its bodyguards.
+patrol.part = function(squad)
+	if squad.theirs then return end
+	local ok, group = call("PED::GET_PED_GROUP_INDEX", "h->h", squad.target)
+	if not ok or type(group) ~= "string" or not vise.native.handle_valid(group) then return end
+	call("PED::REMOVE_PED_FROM_GROUP", "h->", squad.target)
+	log("the suspect was out with others")
+end
+
 local function hold_suspect(squad)
 	if squad.held then return end
 	squad.held = true
 	ignore_world(squad.target, true)
+	patrol.part(squad)
 	clear_then(squad.target, function(ped)
 		stand(ped, -1)
 		freeze(ped, true)
@@ -1680,7 +1733,7 @@ local function lead_police(squad, team)
 		end
 		return
 	end
-	if d < 22 then hold_suspect(squad) end
+	if d < 22 or squad.car ~= nil then hold_suspect(squad) end
 	-- Close enough, or as close as the ground allows after a while.
 	if squad.held and (d < 3.6 or (squad.age > 30 and d < 9)) then
 		squad.won, squad.order, squad.won_at = true, squad.age + 4, squad.age
@@ -1690,15 +1743,40 @@ local function lead_police(squad, team)
 		end)
 		return
 	end
+	if squad.order == 0 then squad.going = nil end -- someone got up: everybody is told again
 	if squad.age < squad.order then return end
-	squad.order, squad.tries = squad.age + 2.5, squad.tries + 1
-	for i, officer in ipairs(team) do
-		if distance(officer, target) < 12 then
-			aim_at(officer, target, 1.4 + i * 0.4, 2.0)
-		else
-			go_to(officer, target, 1.3, 3.0)
-			keep(officer)
+	squad.order, squad.tries = squad.age + 0.5, squad.tries + 1
+	for i, officer in ipairs(team) do patrol.close_in(squad, officer, 1.4 + i * 0.4) end
+end
+
+-- An officer goes up to the suspect: at a run, and with the gun up on the last metres. That order is given once and left alone while they get nearer, because
+-- every new one makes people hesitate. Whoever gets no nearer is told again, and in the end comes from another side, where you do not see it.
+patrol.close_in = function(squad, officer, near)
+	squad.going = squad.going or {}
+	local g, far = squad.going[officer], distance(officer, squad.target)
+	local how = far < (g ~= nil and g.how == "aim" and 15 or 12) and "aim" or "run"
+	if g == nil or g.how ~= how then
+		g = { how = how, far = far, at = squad.age, halts = g ~= nil and g.halts or 0 }
+		squad.going[officer] = g
+	else
+		if far < g.far - 1 then
+			g.far, g.at = far, squad.age
+			return
 		end
+		if far < near + 0.6 or squad.age - g.at < 2 then return end
+		g.far, g.at, g.halts = far, squad.age, g.halts + 1
+		if g.halts <= 6 then log("officer gets no nearer, " .. math.floor(far) .. " m from them, time " .. g.halts) end
+		if g.halts >= 3 and far > 5 and patrol.slip(squad, officer, g.halts >= 5) then
+			log("officer comes from another side")
+			squad.going[officer] = nil
+			return
+		end
+	end
+	if how == "aim" then
+		aim_at(officer, squad.target, near, 2.0)
+	else
+		go_to(officer, squad.target, 1.3, 3.0)
+		keep(officer)
 	end
 end
 
@@ -2359,6 +2437,7 @@ patrol.let_go = function(car, taken)
 		remove_later(car.ent)
 		return
 	end
+	if car.locked then call("VEHICLE::SET_VEHICLE_DOORS_LOCKED", "h,i32->", car.ent, 1) end
 	local b = buffer.create(16)
 	buffer.writestring(b, 0, car.ent, 16)
 	call("ENTITY::SET_ENTITY_AS_NO_LONGER_NEEDED", "buf->", b)
@@ -2592,6 +2671,33 @@ patrol.last_stretch = function(squad)
 	return true
 end
 
+-- Whoever is no longer in the car on the way there is put back in, or somebody else drives: otherwise it stops where it is, however far off. Not right before
+-- your eyes. Returns true while that is being seen to.
+patrol.back_in = function(squad, car, team, away)
+	local x, y, z = coords(car.ent)
+	if x == nil or (car.manned or 0) >= 5 or (sight(car.ent) < 30 and project(x, y, z + 0.8) ~= nil) then return false end
+	if squad.age < (car.man_at or 0) then return true end
+	car.man_at, car.manned = squad.age + 0.7, (car.manned or 0) + 1
+	local was = squad.driver
+	local there = was ~= nil and exists(was) and not is_dead(was)
+	log("nobody at the wheel " .. math.floor(away) .. " m from them, time " .. car.manned .. ": the driver is "
+		.. (there and patrol.state_of(was) .. ", " .. math.floor(distance(was, car.ent)) .. " m from the car" or "gone") .. ", put back in")
+	if not there then
+		if #team == 0 or (was ~= nil and exists(was) and in_car(was)) then return false end -- their seat is taken
+		squad.driver, squad.seats = team[1], { [team[1]] = -1 }
+		call("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", team[1], car.ent, -1)
+	elseif is_floored(was) then
+		call("TASK::CLEAR_PED_TASKS_IMMEDIATELY", "h,b,b->", was, false, false)
+		return true
+	end
+	for _, ped in ipairs(team) do
+		if not in_car(ped) then call("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", ped, car.ent, patrol.seat_of(squad, ped)) end
+	end
+	engine(car.ent, true)
+	car.ordered_at, car.moved_at = nil, nil
+	return true
+end
+
 STAGES.drive = function(squad, car, time, team)
 	local away = distance(car.ent, squad.target)
 	if away < 32 then hold_suspect(squad) end
@@ -2603,6 +2709,7 @@ STAGES.drive = function(squad, car, time, team)
 	end
 	local driver, how = squad.driver, "there"
 	if driver == nil or not exists(driver) or is_dead(driver) or not in_car(driver) then
+		if away > 20 and patrol.back_in(squad, car, team, away) then return end
 		driver, how = nil, "no driver"
 	elseif away >= 9 then
 		how = patrol.follow(squad, driver, car.final and 6 or 14)
@@ -2614,7 +2721,9 @@ STAGES.drive = function(squad, car, time, team)
 			if how == "stuck" and squad.age - car.moved_at < 10 then return end -- it may yet get free
 		end
 	end
-	log("squad car stops " .. math.floor(away) .. " m from them after " .. math.floor(time) .. " s: " .. how)
+	local ax, ay = coords(squad.target)
+	local gone = ax ~= nil and car.aim_x ~= nil and math.sqrt((ax - car.aim_x) * (ax - car.aim_x) + (ay - car.aim_y) * (ay - car.aim_y)) or 0
+	log("squad car stops " .. math.floor(away) .. " m from them after " .. math.floor(time) .. " s: " .. how .. "; they went " .. math.floor(gone) .. " m meanwhile")
 	if driver ~= nil then patrol.brake(squad, driver) end
 	patrol.next(squad, "stop")
 end
@@ -2661,226 +2770,6 @@ end
 -- Someone who did not make it into the car and is close to you must not vanish before your eyes.
 patrol.left_behind = function(squad, ped)
 	return squad.car ~= nil and exists(ped) and not in_car(ped) and sight(ped) < 45
-end
-
--- Sends someone to a seat, and again whenever they are no longer on their way to it.
-patrol.send_in = function(squad, ped, seat, pace, seconds)
-	local car = squad.car
-	local last = car.sent[ped]
-	if in_car(ped) or is_floored(ped) then return end
-	local ok, at_it = call("PED::IS_PED_GETTING_INTO_A_VEHICLE", "h->b", ped)
-	if last ~= nil and ((ok and at_it == true) or (squad.nudge ~= 0 and squad.age - last < 1.8)) then return end
-	-- Asked before and no nearer since: they have gone their own way.
-	local away = distance(ped, car.ent)
-	if last ~= nil then
-		if away > (car.near[ped] or 0) - 0.5 then car.strays[ped] = (car.strays[ped] or 0) + 1 else car.strays[ped] = 0 end
-	end
-	car.sent[ped], car.near[ped] = squad.age, away
-	call("TASK::TASK_ENTER_VEHICLE", "h,h,i32,i32,f32,i32->", ped, car.ent, math.floor(seconds * 1000), seat, pace, 0)
-	keep(ped)
-end
-
--- Where one stands to get into a seat, on the ground beside the car.
-patrol.door = function(car, seat)
-	local side, along = 1.9, -0.9
-	if seat == -1 or seat == 1 then side = -1.9 end
-	if seat <= 0 then along = 0.2 end
-	local ok, x, y, z = call("ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", "h,v3->v3", car.ent, side, along, 0)
-	if ok and type(x) == "number" then return x, y, z, side, along end
-	return nil
-end
-
--- Whether someone on their way has stood still for a second.
-patrol.stalled = function(squad, ped)
-	local car = squad.car
-	car.still = car.still or {}
-	if speed_of(ped) > 0.3 then
-		car.still[ped] = nil
-		return false
-	end
-	car.still[ped] = car.still[ped] or squad.age
-	if squad.age - car.still[ped] < 1 then return false end
-	car.still[ped] = squad.age + 0.5 -- time to get going again
-	return true
-end
-
--- One officer leads the way to the car, the suspect follows right behind, and the other officer brings up the
--- rear. So the suspect is never ahead of the police, and patrol.walk_only holds them to a walk.
--- The suspect is walked to the door first and only told to get in there. If the game does not manage that,
--- they are put in the seat, but only from right beside it: nobody jumps through the air.
-STAGES.load = function(squad, car, time, team)
-	local target, lead = squad.target, team[1]
-	if in_car(target) then return patrol.next(squad, "board") end
-	if not car.told then
-		car.told, squad.nudge = true, 1
-		car.sent, car.near, car.strays = {}, {}, {}
-		car.beside, squad.order = {}, 0
-		car.walk_at, car.walk_from, car.stuck, car.door_at = nil, 0, 0, nil
-		car.lead, car.leading, car.led_at, car.still, car.set_off = nil, nil, nil, nil, false
-		freeze(target, false)
-		call("TASK::CLEAR_PED_TASKS", "h,b->", target, true)
-		if distance(target, car.ent) > 25 then patrol.help_on(squad) end
-		car.from_x, car.from_y = coords(target)
-		-- The way out is worked out while they are busy, so the car can leave at once.
-		local x, y, z = coords(car.ent)
-		car.map = patrol.survey(x, y, z)
-		car.late = 16 + distance(target, car.ent)
-		return
-	end
-	local x, y = coords(target)
-	local dx, dy, _, side, along = patrol.door(car, 1)
-	local to_door = 1000
-	if x ~= nil and dx ~= nil then to_door = math.sqrt((x - dx) * (x - dx) + (y - dy) * (y - dy)) end
-	if not car.set_off then
-		-- Going by where they are, because a look at their speed can miss the moment they get going.
-		squad.think = 0.1
-		local mx, my = (x or 0) - (car.from_x or 0), (y or 0) - (car.from_y or 0)
-		car.set_off = mx * mx + my * my > 0.16 or time > 7
-	end
-	local again = squad.order == 0 or lead ~= car.lead -- someone got up, or someone else leads now
-	squad.order, car.lead = squad.age, lead
-	if squad.fallen then
-		car.led_at, car.door_at = nil, nil
-	elseif car.door_at == nil then
-		if to_door < 2.7 then
-			car.door_at = squad.age
-		else
-			if car.led_at == nil or again or (distance(target, lead) > 2 and patrol.stalled(squad, target)) then
-				car.led_at = squad.age
-				escort(target, lead, 0.4, -0.9, 2.0)
-			end
-			if car.walk_at == nil or squad.age - car.walk_at > 4 then
-				if car.walk_at ~= nil and to_door > car.walk_from - 0.7 then car.stuck = car.stuck + 1 end
-				car.walk_at, car.walk_from = squad.age, to_door
-				if car.stuck >= 5 then car.door_at = squad.age end -- no way through: let the game find one
-			end
-		end
-	end
-	if car.door_at ~= nil then patrol.send_in(squad, target, 1, 1.6, 12) end
-	-- The leading officer goes ahead, waits after two steps if the suspect is not up yet, and from then on only
-	-- when they are far behind. An order is only given again when someone has come to a halt: every new one
-	-- makes people hesitate.
-	if not in_car(lead) then
-		local now, gap = "go", distance(lead, target)
-		if car.door_at ~= nil then
-			now = "aside"
-		elseif squad.fallen or gap > 8 or (car.leading == "wait" and gap > 4) or (not car.set_off and gap > 2) then
-			now = "wait"
-		end
-		if again or now ~= car.leading or (now == "go" and patrol.stalled(squad, lead)) then
-			car.leading = now
-			if now == "wait" then
-				stand(lead, 20000)
-				keep(lead)
-			else
-				escort(lead, car.ent, now == "go" and side or side - 0.9, now == "go" and along + 0.7 or along + 1.9, 1.8)
-			end
-		end
-	end
-	for i = 2, #team do
-		local officer = team[i]
-		if not in_car(officer) then
-			if car.door_at ~= nil then
-				patrol.send_in(squad, officer, patrol.seat_of(squad, officer), 1.6, 14) -- already gets in, to save time
-			elseif car.beside[officer] == nil or again or (distance(officer, target) > 2.5 and patrol.stalled(squad, officer)) then
-				car.beside[officer] = squad.age
-				escort(officer, target, 0.3, -1.4, 2.0)
-			end
-		end
-	end
-	squad.nudge = 1
-	local tried = car.door_at ~= nil and squad.age - car.door_at or 0
-	local helped = not squad.fallen and tried > 6 and (to_door < 3.5 or tried > 20)
-	if patrol.board(squad, target, 1, 1.0, helped) or time > car.late + 40 then patrol.next(squad, "board") end
-end
-
--- How fast they go to the car: 1 is a stroll, 2 a run, and STEPS makes for quicker steps. The suspect may go
--- a little faster than the officer in front, or they could never close a gap.
-local WALK, STEPS = 1.65, 1.2
-
--- Holds the suspect and whoever leads them to a brisk walk, every frame: "stay at this spot" orders make people
--- hurry to catch up otherwise.
-patrol.walk_only = function(squad)
-	for _, ped in ipairs({ squad.target, squad.car.lead }) do
-		if exists(ped) then
-			call("PED::SET_PED_MAX_MOVE_BLEND_RATIO", "h,f32->", ped, ped == squad.target and WALK + 0.35 or WALK)
-			call("PED::SET_PED_MOVE_RATE_OVERRIDE", "h,f32->", ped, STEPS)
-			squad.capped = squad.capped or {}
-			squad.capped[ped] = true
-		end
-	end
-end
-
-patrol.free_pace = function(squad)
-	for ped in pairs(squad.capped or {}) do
-		if exists(ped) then
-			call("PED::_CLEAR_PED_MAX_MOVE_BLEND_RATIO", "h->", ped)
-			call("PED::SET_PED_MOVE_RATE_OVERRIDE", "h,f32->", ped, 1.0)
-		end
-	end
-	squad.capped = nil
-end
-
-STAGES.board = function(squad, car, time, team)
-	-- Out of the car again: the suspect goes back in first. Twice at most.
-	if not squad.alone and not in_car(squad.target) and (car.again or 0) < 2 then
-		car.again = (car.again or 0) + 1
-		patrol.next(squad, "load")
-		return
-	end
-	if not car.told then
-		car.told, squad.nudge, car.late = true, 1, 12
-		car.sent, car.near, car.strays = {}, {}, {}
-		for _, officer in ipairs(team) do
-			car.late = math.max(car.late, 12 + distance(officer, car.ent) * 0.5)
-			if not in_car(officer) then call("TASK::CLEAR_PED_TASKS", "h,b->", officer, true) end
-		end
-		return
-	end
-	local seated = 0
-	for _, officer in ipairs(team) do
-		local seat = patrol.seat_of(squad, officer)
-		patrol.send_in(squad, officer, seat, 1.5, car.late - 1)
-		if patrol.board(squad, officer, seat, 1.5, time > car.late or (car.strays[officer] or 0) >= 2) then seated = seated + 1 end
-	end
-	squad.nudge = 1
-	local missing = 0
-	for _ in pairs(squad.down) do missing = missing + 1 end
-	if (seated < #team or missing > 0) and time < car.late + 10 then return end
-	-- Whoever made it in, one of them has to be at the wheel.
-	local ok, driver = call("VEHICLE::GET_PED_IN_VEHICLE_SEAT", "h,i32,b->h", car.ent, -1, false)
-	if ok and exists(driver) and is_sent(driver) then
-		squad.driver = driver
-	else
-		squad.driver, squad.seats = team[1], { [team[1]] = -1 }
-		call("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", team[1], car.ent, -1)
-	end
-	engine(car.ent, true)
-	for door = 0, 3 do call("VEHICLE::SET_VEHICLE_DOOR_SHUT", "h,i32,b->", car.ent, door, false) end
-	if not squad.alone and not car.logged then
-		car.logged = true
-		log("suspect in the car: " .. tostring(in_car(squad.target)) .. ", officers in after " .. math.floor(time) .. " s")
-	end
-	patrol.next(squad, "leave")
-end
-
-patrol.extend = function(car)
-	-- The next stretch is worked out while this one is being driven, so the car never has to stop for it.
-	local path = car.path
-	local last, before = path[#path], path[math.max(1, #path - 3)]
-	if not car.no_more and #path - car.at < 22 then
-		if car.map == nil then
-			car.map = patrol.survey(last[1], last[2], last[3])
-		elseif car.map.ready then
-			local more = patrol.way_out(car.map, last[1], last[2], math.atan2(-(last[1] - before[1]), last[2] - before[2]), true)
-			car.map = nil
-			if more == nil then
-				car.no_more = true
-			else
-				for k = 2, #more do table.insert(path, more[k]) end
-			end
-		end
-	end
 end
 
 -- Goes after a target that has moved: works out the roads around where they are now while the car drives on,
@@ -3005,46 +2894,15 @@ STAGES.pass = function(squad, car, time, team)
 	patrol.next(squad, "stop")
 end
 
--- Drives off, one stretch of road after another, until you no longer see the car.
-STAGES.leave = function(squad, car, time, team)
-	local far = sight(car.ent)
-	local x, y, z = coords(car.ent)
-	if x == nil then return "gone" end
-	if far > 30 and project(x, y, z + 0.8) == nil then car.unseen = (car.unseen or 0) + 0.25 else car.unseen = 0 end
-	if far > 180 or car.unseen > 2 or (far > 60 and (time > 75 or (car.stops or 0) >= 2)) then
-		log((squad.kind == "police" and "squad car left with them" or "drive-by car left") .. " after " .. math.floor(time) .. " s, " .. math.floor(far) .. " m away")
-		return "gone"
-	end
-	-- Pulled out or knocked out of the car: get back in first.
-	if squad.driver == nil or not exists(squad.driver) or is_dead(squad.driver) or not in_car(squad.driver) then
-		patrol.next(squad, "board")
-		return
-	end
-	if car.path_out == nil then
-		if car.map == nil then car.map = patrol.survey(x, y, z) end
-		if not car.map.ready then return end
-		car.path, car.at, car.moved_at = patrol.way_out(car.map, x, y, heading_of(car.ent), false), 1, nil
-		car.map, car.no_more, car.ordered_at, car.parked_at = nil, false, nil, nil
-		if car.path == nil then
-			-- No other way: back the way they came.
-			car.path = {}
-			for k = #car.way, 1, -1 do table.insert(car.path, car.way[k]) end
-			local best = nil
-			for k, p in ipairs(car.path) do
-				local d = (p[1] - x) * (p[1] - x) + (p[2] - y) * (p[2] - y)
-				if best == nil or d < best then best, car.at = d, math.min(k + 1, #car.path) end
-			end
-		end
-		car.path_out = true
-	end
-	patrol.extend(car)
-	if not car.under_way and speed_of(car.ent) > 3 then
-		car.under_way = true
-		log((squad.kind == "police" and "squad car" or "drive-by car") .. " under way " .. math.floor(time * 10) / 10 .. " s after that")
-	end
-	if patrol.follow(squad, squad.driver, time > 3 and 16 or 11) ~= nil then
-		car.path_out, car.map, car.stops = nil, nil, (car.stops or 0) + 1
-	end
+-- From the arrest to the drive away: STAGES.load, board and leave, and a few more of patrol. Without that file nobody comes by car.
+local can_ride, Custody = pcall(require, "patchbay_custody")
+if can_ride and type(Custody) == "table" and Custody.version == 1 then
+	Custody.start({ patrol = patrol, STAGES = STAGES, call = call, exists = exists, coords = coords, heading_of = heading_of, project = project, distance = distance,
+		sight = sight, freeze = freeze, stand = stand, keep = keep, escort = escort, wander = wander, in_car = in_car, is_dead = is_dead, is_floored = is_floored,
+		is_sent = is_sent, speed_of = speed_of, engine = engine, use_cuffs = use_cuffs, jobs = wheel.jobs, player = player, log = log })
+	patrol.rides = true
+else
+	log("no cars for police and hitmen: lib/patchbay_custody.luau is missing or another version")
 end
 
 patrol.step = function(squad, team)
@@ -3175,7 +3033,8 @@ run_squads = function(dt)
 			elseif gone and squad.kind == "police" and not squad.alone then
 				dismiss(i)
 			elseif squad.car ~= nil and squad.car.stage ~= "foot" then
-				if patrol.step(squad, team) == "gone" then dismiss(i, true) end
+				local how = patrol.step(squad, team)
+				if how == "gone" or how == "on" then dismiss(i, how == "gone") end -- "on": the car stays, as a part of the traffic
 			elseif #team > 0 then
 				local armed = true
 				for _, ped in ipairs(team) do
@@ -3183,9 +3042,9 @@ run_squads = function(dt)
 				end
 				if squad.kind == "police" then
 					lead_police(squad, team)
-					-- A few seconds on their knees, then off to the car.
-					if squad.car ~= nil and squad.won and squad.cuff_done ~= nil and squad.age > squad.won_at + 6
-						and squad.age > squad.cuff_done + 3 and not squad.fallen then
+					-- A moment on their knees, then off to the car.
+					if squad.car ~= nil and squad.won and squad.cuff_done ~= nil and squad.age > squad.won_at + 2.5
+						and squad.age > squad.cuff_done + 0.5 and not squad.fallen then
 						patrol.next(squad, "load")
 					end
 				elseif armed or squad.fought or squad.won then
@@ -3620,9 +3479,10 @@ end
 
 near.dead = is_dead
 
--- Whether someone can be told what to do: on their feet, and nobody else has a use for them.
-near.free = function(ped)
+-- Whether someone can be told what to do: on their feet, and nobody else has a use for them. anyone: the game's own people too, like guards.
+near.free = function(ped, anyone)
 	if not exists(ped) or is_dead(ped) or is_floored(ped) or in_car(ped) or is_sent(ped) then return false end
+	if anyone then return true end
 	local ok, theirs = call("ENTITY::IS_ENTITY_A_MISSION_ENTITY", "h->b", ped)
 	return ok and theirs ~= true
 end
@@ -3944,7 +3804,7 @@ near.look = function()
 	if me == nil then return end
 	local x, y, z = coords(me)
 	if x == nil then return end
-	if S.mode == "kite" or S.mode == "cctv" then x, y = S.cx, S.cy end
+	if S.mode == "kite" or S.mode == "spider" or S.mode == "cctv" then x, y = S.cx, S.cy end
 	local reach, cars, people, seen = RADIUS, {}, {}, {}
 	local function off(ent)
 		local ex, ey = coords(ent)
@@ -4508,6 +4368,10 @@ ctl.run_scanner = function()
 		toggle_kite()
 		return
 	end
+	if ctl.scan and ctl.pad and ctl.hit("RS") and not ctl.now.LS then
+		ctl.scan, ctl.after = false, 0.3
+		return kite.spider.toggle()
+	end
 	if ctl.scan and ctl.pad and ctl.hit("X") and kite.state == "hover" then return kite.jam() end
 	if ctl.scan_pressed() or (save.tap_scan and ctl.key(KEY.scan)) then
 		if phone_open() then
@@ -4589,6 +4453,17 @@ do
 	else
 		log("no Kite: lib/patchbay_kite.luau is missing or another version")
 		kite.guessed, kite.ready, kite.lost = true, true, true
+	end
+end
+
+do
+	local ok, made = pcall(require, "patchbay_crawler")
+	if ok and type(made) == "table" and made.version == 1 then
+		kite.spider = made
+	else
+		log("no Spider: lib/patchbay_crawler.luau is missing or another version")
+		local function none() end
+		kite.spider = { start = none, run = none, steer = none, scrap = none, let_go = none, line = none, hint = function() return "" end, toggle = function() toast("No Spider: copy the whole lib folder", true) end }
 	end
 end
 
@@ -4705,17 +4580,18 @@ kite.slots = function()
 	return kite.SLOTS
 end
 
--- Looks for models that will do. Returns whether that is settled for all parts.
-kite.choose = function()
+-- Looks for models that will do, for the Kite or for the Spider. Returns whether that is settled for all parts.
+kite.choose = function(list, whose)
 	local settled = true
-	for _, slot in ipairs(kite.slots()) do
+	whose = whose or "the Kite's "
+	for _, slot in ipairs(list or kite.slots()) do
 		if slot.model == nil and not slot.none then
 			settled = false
 			slot.at = slot.at or 1
 			local name = slot.from[slot.at]
 			if name == nil then
 				slot.none = true
-				log("the Kite has no " .. slot.name .. ": nothing fits")
+				log(whose .. slot.name .. " is left out: nothing fits")
 			else
 				local model = vise.mm3_64(name)
 				-- One of its own may not have been put into the game.
@@ -4744,7 +4620,7 @@ kite.choose = function()
 								slot.model, slot.how, slot.w, slot.l, slot.h, slot.middle = model, how, out[1], out[2], out[3], own and { 0, 0, 0 } or middle
 							end
 						end
-						log("the Kite's " .. slot.name .. ": " .. name .. ", " .. note .. (slot.model == nil and ", does not fit" or ""))
+						log(whose .. slot.name .. ": " .. name .. ", " .. note .. (slot.model == nil and ", does not fit" or ""))
 						if slot.model == nil then slot.at = slot.at + 1 end
 					elseif S.clock - slot.since > 6 then
 						slot.at = slot.at + 1
@@ -4842,25 +4718,25 @@ kite.launch = function(x, y, z, yaw)
 end
 
 -- Asks for the parts that are missing, one at a time, and takes the ones that have come. The game gives no handle and
--- may take a while, so each is asked for at a spot of its own and looked for there.
-kite.build = function()
-	if S.clock < (kite.next_look or 0) then return end
-	kite.next_look = S.clock + 0.08
-	for i = #kite.asked, 1, -1 do
-		local a = kite.asked[i]
+-- may take a while, so each is asked for at a spot of its own and looked for there. it: the Kite or the Spider.
+kite.build = function(it)
+	if S.clock < (it.next_look or 0) then return end
+	it.next_look = S.clock + 0.08
+	for i = #it.asked, 1, -1 do
+		local a = it.asked[i]
 		local found = nil
 		for _, mission in ipairs({ true, false }) do
 			local ok, h = call("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "v3,f32,u64,u64,b->h", a.x, a.y, a.z, 0.12, a.model, "0x0000000000000000", mission)
 			if found == nil and ok and exists(h) then found = h end
 		end
 		-- One that is on the drone already, passing by just there.
-		for _, part in ipairs(kite.parts) do
+		for _, part in ipairs(it.parts) do
 			if found ~= nil and part.ent == found then found = nil end
 		end
 		if found ~= nil then
-			table.remove(kite.asked, i)
+			table.remove(it.asked, i)
 			local wanted = false
-			for _, part in ipairs(kite.parts) do wanted = wanted or (part == a.part and part.ent == nil) end
+			for _, part in ipairs(it.parts) do wanted = wanted or (part == a.part and part.ent == nil) end
 			if wanted then
 				a.part.ent = found
 				call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", found, true, true)
@@ -4871,23 +4747,23 @@ kite.build = function()
 				kite.drop_part(found) -- came too late for its drone
 			end
 		elseif S.clock - a.at > 60 then
-			table.remove(kite.asked, i)
+			table.remove(it.asked, i)
 		end
 	end
-	if kite.state == nil or not kite.choose() then return end
-	if not kite.planned then kite.parts, kite.planned = kite.plan(), true end
-	local dx, dy = direction(0, kite.yaw)
-	for _, part in ipairs(kite.parts) do
+	if it.state == nil or not it.choose() then return end
+	if not it.planned then it.parts, it.planned = it.plan(), true end
+	local dx, dy = direction(0, it.yaw)
+	for _, part in ipairs(it.parts) do
 		if part.ent == nil and part.slot.model ~= nil and part.tries < 3 and S.clock > (part.again or 0) then
 			-- Behind the camera, in rows, so that nobody sees them come.
 			local row = math.floor((part.n - 1) / 6)
 			local ahead, right = -1.2 - row * 0.5, (part.n - 1 - row * 6) * 0.5 - 1.25
-			local x, y, z = kite.x + dx * ahead + dy * right, kite.y + dy * ahead - dx * right, kite.z + 1.2
+			local x, y, z = it.x + dx * ahead + dy * right, it.y + dy * ahead - dx * right, it.z + 1.2
 			local ok, taken = call("VISE::_CREATE_OBJECT", "u64,v3,b->i32", part.slot.model, x, y, z, false)
 			part.again = S.clock + 4
 			if ok and taken ~= 0 then
 				part.tries = part.tries + 1
-				table.insert(kite.asked, { part = part, x = x, y = y, z = z, model = part.slot.model, at = S.clock })
+				table.insert(it.asked, { part = part, x = x, y = y, z = z, model = part.slot.model, at = S.clock })
 			end
 			return
 		end
@@ -4984,7 +4860,7 @@ end
 -- Every frame: where the parts are.
 kite.run = function(dt)
 	if kite.state == nil and #kite.asked == 0 then return end
-	kite.build()
+	kite.build(kite)
 	if kite.state == nil then return end
 	if kite.state == "broken" then
 		for _, part in ipairs(kite.parts) do
@@ -5204,6 +5080,7 @@ end
 
 -- What the buttons do right now.
 ctl.hint = function(mode)
+	if mode == "spider" then return kite.spider.hint() end
 	return kite.jammer ~= nil and kite.jammer.hint(ctl, mode, S.riding, S.scanning and kite.state == "hover") or ""
 end
 
@@ -5417,7 +5294,10 @@ kite.line = function(v)
 	if wait > 0 then line = "KITE ready in " .. math.ceil(wait) .. " s"
 	elseif kite.state == "hover" then line = "KITE " .. math.floor(kite.off()) .. " m" end
 	if kite.jammer ~= nil then line = kite.jammer.line(line) end
-	if line ~= nil then strip(40, 536 + v.charge_max * 11, line, wait > 0 and C.bad or C.hot, 1, 15) end
+	local y = 536 + v.charge_max * 11
+	if line ~= nil then strip(40, y, line, wait > 0 and C.bad or C.hot, 1, 15) end
+	local other, bad = kite.spider.line()
+	if other ~= nil then strip(40, line ~= nil and y + 26 or y, other, bad and C.bad or C.hot, 1, 15) end
 end
 
 -- On the left: your power as a stack of blocks, the next one filling up as it comes back, with the number beside it; under
@@ -5771,6 +5651,10 @@ local function draw_all(dt)
 				-- Not where the target's window is.
 				if sx ~= nil and (v.card == nil or sx * w < w - 510) then strip(sx * w - 20, sy * h - 24, "KITE", C.hot, 0.9, 13) end
 			end
+			if kite.spider.state == "wait" then
+				local sx, sy = project(kite.spider.x, kite.spider.y, kite.spider.z)
+				if sx ~= nil and (v.card == nil or sx * w < w - 510) then strip(sx * w - 28, sy * h - 34, "SPIDER", C.hot, 0.9, 13) end
+			end
 			local box_x, box_y = nil, nil
 			if v.box ~= nil then box_x, box_y = draw_box(v.box, w, h, v.card ~= nil and v.card.id or nil) end
 			if v.lock ~= nil then
@@ -5861,6 +5745,10 @@ if can_app then
 			close_deck()
 			toggle_kite()
 		end,
+		launch_spider = function()
+			close_deck()
+			kite.spider.toggle()
+		end,
 		look = function(h, cam)
 			if cool.busy(h) or cam == nil then return end
 			if S.charge < h.cost then
@@ -5895,6 +5783,9 @@ end
 kite.jam = function()
 	if kite.jammer ~= nil then kite.jammer.toggle() end
 end
+-- The Spider: a second drone, that walks. Everything is in lib/patchbay_crawler.luau.
+kite.spider.start({ S = S, KEY = KEY, ctl = ctl, kite = kite, call = call, exists = exists, coords = coords, player = player, probe = probe, open_cam = open_cam, close_cam = close_cam, place_cam = place_cam,
+	axis = axis, heading_of = heading_of, people = near.here, free = near.free, save = save, write = write_save, toast = toast, log = log, sound = lock.sound, spend = function(n) return spend(nil, n) end })
 
 -- Launches the Kite, goes back to the one that hangs in the air, or packs it up while it is flown.
 toggle_kite = function()
@@ -5961,11 +5852,15 @@ ctl.run_buttons = function(dt)
 			toast("Take out your phone to open Patchbay")
 		end
 	end
-	if ctl.key(KEY.kite) then toggle_kite() end
+	if ctl.key(KEY.kite) and (S.deck or not phone_open()) then toggle_kite() end
+	if ctl.key(KEY.spider) and (S.deck or not phone_open()) then
+		if S.deck then close_deck() end
+		kite.spider.toggle()
+	end
 	if ctl.key(KEY.jam) and (S.mode == "kite" or (S.scanning and kite.state == "hover")) and not S.deck then kite.jam() end
 	ctl.run_scanner()
 	local was = S.scanning
-	S.scanning = (ctl.scan or (vise.input.is_down(KEY.scan) and not save.tap_scan)) and not S.deck
+	S.scanning = (ctl.scan or not (Keys.away or save.tap_scan) and vise.input.is_down(KEY.scan)) and not S.deck
 	if S.scanning and not was then ctl.note("scanner opened") end
 	if S.deck then
 		App.run()
@@ -5977,6 +5872,7 @@ ctl.run_buttons = function(dt)
 end
 
 vise.on_tick(function(dt)
+	S.me = nil
 	if not vise.native.available() or player() == nil then return end
 	dt = clamp(dt, 0, 0.1)
 	S.clock = S.clock + dt
@@ -6037,6 +5933,7 @@ vise.on_tick(function(dt)
 	if kite.guessed and not kite.ready then kite.ready = kite.choose() end -- its parts are looked up before you need them
 	kite.dress()
 	kite.run(dt)
+	timed("spider", kite.spider.run, dt)
 	if kite.jammer ~= nil then kite.jammer.run(S.clock) end
 	kite.tags.run(S.clock)
 	Cams.tend(dt)
@@ -6073,6 +5970,7 @@ vise.on_unload(function(reason)
 	if kite.jammer ~= nil then kite.jammer.stop(nil) end
 	if hud.line ~= "" then pcall(vise.subtitle.clear) end
 	kite.scrap()
+	kite.spider.scrap()
 	kite.tags.leave()
 	close_deck()
 	Keys.leave()
@@ -6084,6 +5982,7 @@ vise.on_unload(function(reason)
 	drop_box()
 	if area.set ~= nil then call("ITEMSETS::DESTROY_ITEMSET", "i32->", area.set) end
 	if folk.set ~= nil then call("ITEMSETS::DESTROY_ITEMSET", "i32->", folk.set) end
+	if near.set then call("ITEMSETS::DESTROY_ITEMSET", "i32->", near.set) end
 	Screen.leave()
 	if tile.id ~= nil then pcall(phone_api().app_remove, tile.id) end
 	if tile.key ~= nil then pcall(vise.gameui.picture_release, tile.key) end
@@ -6108,4 +6007,4 @@ if save.screen_state == "?" then
 	write_save()
 end
 S.charge = CHARGE
-log("0.71.3 loaded; " .. (save.tap_scan and "tap " or "hold ") .. ctl.say("scan") .. " or press " .. ctl.scan_names() .. " to scan, open the app on the phone")
+log("0.73.4 loaded; " .. (save.tap_scan and "tap " or "hold ") .. ctl.say("scan") .. " or press " .. ctl.scan_names() .. " to scan, open the app on the phone")
