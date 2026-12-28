@@ -188,6 +188,17 @@ function Wait-Closed([string]$vise) {
 	}
 }
 
+# The detailed models are made on this PC, so an update cannot bring them. Whoever only has the Kite's is told that there is one of the Spider too.
+function Show-ModelNote([string]$vise) {
+	$models = Join-Path $vise 'mods\stream\addon'
+	if (-not (Test-Path -LiteralPath (Join-Path $models 'patchbay_kite_body.zdr')) -or (Test-Path -LiteralPath (Join-Path $models 'patchbay_spider_body.zdr'))) { return }
+	Write-Line
+	Write-Line 'You have the detailed Kite, but not the detailed Spider yet. It comes in the new download Patchbay-Drone-models:' 'Yellow'
+	Write-Line "$page/releases/latest"
+	Write-Line 'Unpack it over your old folder of the models and run drone\convert\MAKE_DRONE.cmd once more, as you did the first time.'
+	Write-Line 'Without it the Spider is built from things of the game, and does just the same.'
+}
+
 # ---- the three things it does
 
 function Install-Patchbay([string]$from, [string]$vise) {
@@ -241,6 +252,7 @@ function Install-Patchbay([string]$from, [string]$vise) {
 	} catch { } # then it looks for the folder again next time
 	if ($null -eq $old) { Write-Line "Patchbay $new is installed." 'Green' } elseif ($old -eq $new) { Write-Line "Patchbay $new is installed again." 'Green' } else { Write-Line "Patchbay is $new now. It was $old. Your settings are still there." 'Green' }
 	Write-Line 'Start the game and load your story. Then hold Z, or press LB + d-pad left (L1 on PlayStation).'
+	Show-ModelNote $vise
 	$true
 }
 
@@ -259,6 +271,7 @@ function Update-Patchbay([string]$vise) {
 	try { $there = Get-Newest } catch { throw "GitHub did not answer: $($_.Exception.Message) You can also get it by hand: $page/releases/latest" }
 	if ($null -ne $old -and $there.Version -le $old) {
 		Write-Line "You have $old, and that is the newest." 'Green'
+		Show-ModelNote $vise
 		return $true
 	}
 	$has = if ($null -eq $old) { 'Patchbay is not installed yet.' } else { "You have $old." }
@@ -297,11 +310,11 @@ function Uninstall-Patchbay([string]$vise) {
 	$drone = @()
 	foreach ($place in 'mods\stream\addon', 'mods\textures\patchbay_kite') {
 		$path = Join-Path $vise $place
-		if (Test-Path -LiteralPath $path) { $drone += @(Get-ChildItem -LiteralPath $path -File | Where-Object { $_.Name -match '^patchbay_kite_\w+\.(zdr|ztyp|dgtex)$' } | ForEach-Object { $_.FullName }) }
+		if (Test-Path -LiteralPath $path) { $drone += @(Get-ChildItem -LiteralPath $path -File | Where-Object { $_.Name -match '^patchbay_(kite|spider)_\w+\.(zdr|ztyp|dgtex)$' } | ForEach-Object { $_.FullName }) }
 	}
 	$also = @()
 	if ((Test-Path -LiteralPath $settings) -and (Confirm-That 'Your settings as well (keys, buttons, switches)?' $false)) { $also += $settings }
-	if ($drone.Count -gt 0 -and (Confirm-That 'The detailed drone model as well? To have it again you would have to make it again.' $false)) { $also += $drone }
+	if ($drone.Count -gt 0 -and (Confirm-That 'The detailed models of the drones as well? To have them again you would have to make them again.' $false)) { $also += $drone }
 	Wait-Closed $vise
 	foreach ($name in $files) { Remove-Item -LiteralPath (Join-Path $vise $name) -Force }
 	foreach ($file in $also) { Remove-Item -LiteralPath $file -Force }

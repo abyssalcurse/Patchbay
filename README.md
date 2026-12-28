@@ -51,7 +51,7 @@ is free. Hacking costs power, which comes back by itself, and leaves a trace: le
 
 ### The easy way
 
-1. **Download** `Patchbay-0.73.4.zip` from the [newest release](https://github.com/abyssalcurse/Patchbay/releases/latest). Not "Source code": that is for modders.
+1. **Download** `Patchbay-0.73.5.zip` from the [newest release](https://github.com/abyssalcurse/Patchbay/releases/latest). Not "Source code": that is for modders.
 2. **Close the game.**
 3. **Right-click the zip, choose "Extract All..."**, and click Extract. A folder opens.
 4. **Double-click `Patchbay SETUP.cmd`** in it and press Enter. It finds your VISE folder, shows it to you, and puts everything in its place. You have more than one runner? Then it lists them, and you type the number of
@@ -97,7 +97,7 @@ Nothing? Open `vise.log` with the editor and search for `patchbay`. These two li
 
 ```
 patchbay-panel: ... ready
-patchbay: 0.73.4 loaded; ...
+patchbay: 0.73.5 loaded; ...
 ```
 
 ### If something does not work

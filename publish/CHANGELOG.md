@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.73.5
+- **The setup tells you about the Spider's model** if you have made the detailed Kite, but not the detailed Spider yet, and how to get it.
+- When you uninstall and have the models deleted too, those of the Spider go as well. Until now they stayed.
+- Only the setup has changed.
+
 ## 0.73.4
 - **The Spider: a second drone, on six legs.** It walks up walls and along ceilings, over cars and up stairs, runs, and jumps one and a half metres high. A wall it jumps at it grabs hold of. **Doors it pushes open:** walk into one, and it swings open away from the Spider. Locked ones stay locked, and it climbs them like a wall. For doors you need VISE 1.1.0 or newer. The first door of a kind it does not know yet stops the picture for a moment, up to half a second, once. Hack from it as from the Kite, leave it hanging in a corner, and go back to it later. Launch it with `G`, by pressing the right stick in the scanner, or from the app.
 - **Its needle** knocks out whoever is right in front of it for 20 seconds, guards too: `X` or `R`. At somebody's feet it does not matter which way the Spider looks. Never you.

@@ -143,13 +143,22 @@ try {
 	$r = Start-Setup $pack @() "`r`n`r`n`r`n" (Join-Path $games 'New folder (5)'); Check ($r.Text -notmatch 'Which one' -and $r.Text -match 'Runner: +Tequila') "only one, and it is known: $($r.Text)"
 	$null = Start-Setup $next @('-Do', 'install', '-Folder', $vise, '-Yes')
 
+	# Whoever has made the model of the Kite, but not that of the Spider, is told so after an install, and nobody else.
+	$models = Join-Path $vise 'mods\stream\addon'; $hint = 'not the detailed Spider yet'
+	$r = Start-Setup $next @('-Do', 'install', '-Folder', $vise, '-Yes'); Check ($r.Code -eq 0 -and $r.Text -notmatch $hint) "no models, no hint: $($r.Text)"
+	$null = New-Item -ItemType Directory -Force $models; [IO.File]::WriteAllText((Join-Path $models 'patchbay_kite_body.zdr'), 'kite')
+	$r = Start-Setup $next @('-Do', 'install', '-Folder', $vise, '-Yes'); Check ($r.Code -eq 0 -and $r.Text -match $hint -and $r.Text -match 'Patchbay-Drone-models' -and $r.Text -match 'MAKE_DRONE\.cmd') "only the Kite, the hint: $($r.Text)"
+	[IO.File]::WriteAllText((Join-Path $models 'patchbay_spider_body.zdr'), 'spider')
+	$r = Start-Setup $next @('-Do', 'install', '-Folder', $vise, '-Yes'); Check ($r.Code -eq 0 -and $r.Text -notmatch $hint) "both, no hint: $($r.Text)"
+	Remove-Item -LiteralPath (Join-Path $models 'patchbay_kite_body.zdr'), (Join-Path $models 'patchbay_spider_body.zdr')
+
 	# Uninstall from the VISE folder itself: settings and drone stay, then all of it. Then only what others put there is left.
-	foreach ($f in 'mods\stream\addon\patchbay_kite_body.zdr', 'mods\stream\addon\patchbay_kite_body.ztyp', 'mods\textures\patchbay_kite\patchbay_kite_body.dgtex') { $null = New-Item -ItemType Directory -Force (Split-Path -Parent (Join-Path $vise $f)); [IO.File]::WriteAllText((Join-Path $vise $f), 'drone') }
+	foreach ($f in 'mods\stream\addon\patchbay_kite_body.zdr', 'mods\stream\addon\patchbay_kite_body.ztyp', 'mods\stream\addon\patchbay_spider_body.zdr', 'mods\textures\patchbay_kite\patchbay_kite_body.dgtex', 'mods\textures\patchbay_kite\patchbay_spider_body.dgtex') { $null = New-Item -ItemType Directory -Force (Split-Path -Parent (Join-Path $vise $f)); [IO.File]::WriteAllText((Join-Path $vise $f), 'drone') }
 	[IO.File]::WriteAllText((Join-Path $vise 'plugins\patchbay-press.asi'), 'old')
 	$was = Get-State $vise; $r = Start-Setup $vise @() "3`r`nn`r`n`r`n"; Check ((Get-State $vise) -eq $was -and $r.Text -match 'scripts\\patchbay\.luau') "no means no: $($r.Text)"
 	$r = Start-Setup $vise @() "3`r`ny`r`n`r`n`r`n`r`n"; Check ($r.Text -match 'Patchbay is gone' -and $r.Text -match 'settings are still there') "uninstall: $($r.Text)"
 	$left = (Get-State $vise) -split "`n" | Where-Object { $others -notlike "*$([Management.Automation.WildcardPattern]::Escape($_))*" } | ForEach-Object { ($_ -split ' [0-9A-F]{64}$')[0] }
-	Check ((@($left) -join ', ') -eq '\mods\stream\addon\patchbay_kite_body.zdr, \mods\stream\addon\patchbay_kite_body.ztyp, \mods\textures\patchbay_kite\patchbay_kite_body.dgtex, \scripts\.data\patchbay.json') "what is left: $left"
+	Check ((@($left) -join ', ') -eq '\mods\stream\addon\patchbay_kite_body.zdr, \mods\stream\addon\patchbay_kite_body.ztyp, \mods\stream\addon\patchbay_spider_body.zdr, \mods\textures\patchbay_kite\patchbay_kite_body.dgtex, \mods\textures\patchbay_kite\patchbay_spider_body.dgtex, \scripts\.data\patchbay.json') "what is left: $left"
 	Check (-not (Test-Path (Join-Path $env:APPDATA 'Patchbay'))) 'the note about the folder stays'
 	$null = Start-Setup $pack @('-Do', 'install', '-Folder', $vise, '-Yes'); $r = Start-Setup $vise @() "3`r`ny`r`ny`r`ny`r`n`r`n"; Check ((Get-State $vise) -eq $others) "all of it: $($r.Text)"
 	$r = Start-Setup $pack @('-Do', 'uninstall', '-Folder', $vise, '-Yes'); Check ($r.Code -eq 0 -and $r.Text -match 'There is no Patchbay') 'nothing to uninstall'
