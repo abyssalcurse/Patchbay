@@ -30,7 +30,7 @@ const notepad = md => 'PATCHBAY ' + version + ' - HOW TO INSTALL IT\r\n' + md.re
 fs.writeFileSync(mod('Patchbay INSTALL.txt'), notepad(plain('README.md').match(/## Install\r\n[\s\S]*?(?=## Controls)/)[0]));
 
 // ---- the drone model
-const kite = fresh(path.join(out, `Patchbay-Kite-model-${version}`));
+const kite = fresh(path.join(out, `Patchbay-Drone-models-${version}`));
 copy(at('drone', 'convert'), kite('drone', 'convert'));
 if (!fs.existsSync(kite('drone', 'convert', 'drone.kite'))) { console.error('STOPPED: no drone.kite, run tools/lock_drone.py first'); process.exit(1); }
 copy(at('publish', 'KITE README.md'), kite('README.md'));
@@ -62,7 +62,7 @@ if (bad.length) { console.error('STOPPED:\n' + bad.join('\n')); process.exit(1);
 
 // ---- zips
 const sums = [];
-for (const n of [`Patchbay-${version}`, `Patchbay-Kite-model-${version}`]) {
+for (const n of [`Patchbay-${version}`, `Patchbay-Drone-models-${version}`]) {
   const zip = path.join(out, n + '.zip'); fs.rmSync(zip, { force: true });
   const r = spawnSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe'), ['-a', '-c', '-f', zip, '-C', path.join(out, n), ...fs.readdirSync(path.join(out, n))], { encoding: 'utf8' });
   if (r.status !== 0) { console.error(r.stderr || r.error); process.exit(1); }
@@ -70,7 +70,7 @@ for (const n of [`Patchbay-${version}`, `Patchbay-Kite-model-${version}`]) {
   console.log(n + '.zip', (fs.statSync(zip).size / 1048576).toFixed(1) + ' MB,', files(path.join(out, n)).length, 'files');
 }
 // The mod also stays there as it is in the zip, ready for its own setup; the drone, and older ones that this script left, go.
-for (const n of fs.readdirSync(out)) if (/^Patchbay-(Kite-model-)?\d+\.\d+\.\d+$/.test(n) && n !== `Patchbay-${version}`) fs.rmSync(path.join(out, n), { recursive: true, force: true });
+for (const n of fs.readdirSync(out)) if (/^Patchbay-(Kite-model-|Drone-models-)?\d+\.\d+\.\d+$/.test(n) && n !== `Patchbay-${version}`) fs.rmSync(path.join(out, n), { recursive: true, force: true });
 fs.writeFileSync(path.join(out, 'UPLOAD TEXTS.md'), fs.readFileSync(at('publish', 'UPLOAD TEXTS.md'), 'utf8').replaceAll('VERSION', version));
 fs.writeFileSync(path.join(out, 'SHA256.txt'), sums.join('\n') + '\n');
 const g = files(git()); console.log('github', (g.reduce((n, f) => n + fs.statSync(f).size, 0) / 1048576).toFixed(1) + ' MB,', g.length, 'files, the largest', (Math.max(...g.map(f => fs.statSync(f).size)) / 1048576).toFixed(1) + ' MB');

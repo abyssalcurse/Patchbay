@@ -198,9 +198,12 @@ Checked on 2026-12-27 by searching their source for keys, hooks and files that P
 
 ## Better looking drones
 
-By default the drone is put together from things of the game, the way a hacker would. There is a far more detailed model as an extra download,
-`Patchbay-Kite-model`. The game needs it in its own format, which can only be made on your PC with two small files from your own copy of the game. A script does the
-work, and its README says how. The model comes locked and is not in the source here: it is the work of @abyssalcurse, for Patchbay only.
+By default the Kite and the Spider are put together from things of the game, the way a hacker would. There are far more detailed models of both as an extra download,
+`Patchbay-Drone-models`. The game needs them in its own format, which can only be made on your PC with two small files from your own copy of the game. A script does
+the work, and its README says how. The models come locked and are not in the source here: they are the work of @abyssalcurse, for Patchbay only.
+
+**You already have the detailed Kite?** The Spider's model is in the same download since 0.73.4, which was called `Patchbay-Kite-model` before. Unpack the new one over
+your old folder, so that your two files stay in it, close the game, and run `drone\convert\MAKE_DRONE.cmd` once more, as you did the first time.
 
 ![The drone](images/drone.jpg)
 
